@@ -1,3 +1,4 @@
+import {orderFields} from './links.mjs';
 import * as pdfjs from './lib/pdf.min.mjs';
 import {readInvoice} from './invoice.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.min.mjs',import.meta.url).href;
@@ -17,7 +18,7 @@ export async function scan(file,worker,receive,progress){
    const words=(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words))).map(w=>({t:w.text,confidence:w.confidence,x:w.bbox.x0/c.width,y:(w.bbox.y0+w.bbox.y1)/2/c.height}));
    const kind=pageKind(data.text);
    if(kind==='invoice'){
-    const invoice=await readInvoice(words,c,worker);
+    const invoice={...await readInvoice(words,c,worker),...orderFields(words,kind)};
     const missing=[!invoice.number&&'Invoice No.',!invoice.address&&'Consignee (Name and Postal Address)'].filter(Boolean);
     const issue=missing.length?'Check the scan for '+missing.join(' and ')+'.':'';
     receive({source,image,kind,invoice,issue,text:[invoice.number,invoice.address].filter(Boolean).join('\n')},[]);
@@ -27,7 +28,7 @@ export async function scan(file,worker,receive,progress){
     receive({source,kind},[]);
    }else if(kind==='note'){
     const delivery=readDeliveryNumber(words);
-    receive({source,image,kind,text:delivery},[{source,delivery}]);
+    receive({source,image,kind,text:delivery},[{source,delivery,...orderFields(words,kind)}]);
    }else{
     receive({source,image,kind,issue:'Could not identify the document heading. Check this page.'},[]);
    }

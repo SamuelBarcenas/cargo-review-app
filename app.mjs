@@ -1,3 +1,4 @@
+import {resolveInvoice,deliveryLinks} from './links.mjs';
 import {openOgl,matchOgl,downloadOgl} from './ogl.mjs';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
@@ -7,7 +8,10 @@ let rows=[],pages=[],tab='findings',busy=false,example=false;
 let ogl=null,oglBusy=false,oglMessage='';
 function review(){
  const report=evaluate(rows,pages);
- if(ogl)report.findings.push(...matchOgl(ogl,rows,invoiceFor).findings);
+ for(const [delivery,number] of deliveryLinks(rows,pages)){
+  if(!number)report.findings.push({level:'Review',title:'Invoice link needs review',reference:delivery,detail:'Check the source order references and select the invoice under Extracted rows.',source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
+ }
+ if(ogl)report.findings.push(...matchOgl(ogl,deliveryLinks(rows,pages)).findings);
  return report;
 }
 $('ogl-file').onchange=async e=>{
@@ -20,7 +24,7 @@ $('ogl-file').onchange=async e=>{
 };
 $('ogl-download').onclick=async()=>{
  oglBusy=true;oglMessage='Preparing matched workbook…';render();
- try{await downloadOgl(ogl,matchOgl(ogl,rows,invoiceFor));oglMessage=''}
+ try{await downloadOgl(ogl,matchOgl(ogl,deliveryLinks(rows,pages)));oglMessage=''}
  catch(error){oglMessage='Download failed. '+error.message}
  finally{oglBusy=false;render()}
 };
@@ -29,19 +33,14 @@ function noteSheet(){
  return ['Delivery notes',[['Delivery number'],...Array.from(numbers,n=>[n])]];
 }
 function invoiceFor(row){
- if(row.invoiceNumber!==undefined)return row.invoiceNumber;
- const candidates=new Set(pages.filter(p=>p.batch===row.batch&&p.invoice).map(p=>p.invoice.number));
- if(row.batch&&candidates.size===1)return [...candidates][0]||'';
- return '';
+ return resolveInvoice(row,pages);
 }
 function combinedSheets(){
  const groups=new Map(),unassigned=[];
- for(const row of rows){
-  if(!row.delivery)continue;
-  const invoice=invoiceFor(row);
-  if(!invoice){unassigned.push([row.delivery,row.source]);continue}
+ for(const [delivery,invoice] of deliveryLinks(rows,pages)){
+  if(!invoice){unassigned.push(delivery);continue}
   if(!groups.has(invoice))groups.set(invoice,new Set());
-  groups.get(invoice).add(row.delivery);
+  groups.get(invoice).add(delivery);
  }
  const sheet=[[...invoiceHeaders,'Delivery number']];
  for(const [number,address] of invoiceSheet(pages)[1].slice(1)){
@@ -49,15 +48,17 @@ function combinedSheets(){
   if(!deliveries.length)deliveries.push('');
   deliveries.forEach((delivery,i)=>sheet.push([i?'':number,i?'':(address||'').replace(/\s+/g,' ').trim(),delivery]));
  }
- const tabs=[['Invoices and deliveries',sheet]];
- if(unassigned.length)tabs.push(['Unassigned deliveries',[['Delivery number','Source page'],...unassigned]]);
- return tabs;
+ if(unassigned.length){
+  sheet[0].push('Review');
+  unassigned.forEach(delivery=>sheet.push(['','',delivery,'Invoice link needs review']));
+ }
+ return [['Invoices and deliveries',sheet]];
 }
 function table(headers){const t=el('table'),tr=t.createTHead().insertRow();headers.forEach(h=>tr.append(el('th',h)));$('panel').append(t);return t.createTBody()}
 function button(label,fn){const b=el('button',label);b.onclick=fn;return b}
 function render(){
- const match=ogl?matchOgl(ogl,rows,invoiceFor):null;
- $('ogl-status').textContent=oglMessage||(ogl?ogl.file.name+' · '+match.matches.size+' of '+match.total+' PDF delivery numbers matched · '+match.matchedRows+' OGL rows matched.':'');
+ const match=ogl?matchOgl(ogl,deliveryLinks(rows,pages)):null;
+ $('ogl-status').textContent=oglMessage||(ogl?ogl.file.name+' · '+match.matches.size+' of '+match.total+' linked deliveries found in OGL · '+match.matchedRows+' OGL rows matched.':'');
  $('ogl-file').disabled=oglBusy;
  $('ogl-download').disabled=busy||oglBusy||!match?.total;
  const report=review();$('panel').replaceChildren();
@@ -75,12 +76,12 @@ function render(){
   $('panel').append(button('Add delivery note',()=>{rows.push({source:'Manual entry',delivery:''});render()}));
   const numbers=invoiceSheet(pages)[1].slice(1).map(([number])=>number).filter(Boolean);
   if(rows.some(r=>r.delivery&&!invoiceFor(r)))$('panel').append(el('p','Select an invoice for each unassigned delivery to include it in an invoice group.'));
-  const body=table(['Delivery number','Invoice No.','Source page','']);
+  const body=table(['Delivery number','Invoice No.','Order number','Customer order number','Source page','']);
   rows.forEach((row,index)=>{
    const tr=body.insertRow(),input=el('input');
    input.value=row.delivery;
    input.setAttribute('aria-label','Delivery number, row '+(index+1));
-   input.onchange=()=>{row.delivery=input.value.trim();render()};
+   input.onchange=()=>{row.delivery=input.value.trim();delete row.invoiceNumber;render()};
    tr.insertCell().append(input);
    const select=el('select');
    select.append(new Option('Unassigned',''));
@@ -89,6 +90,8 @@ function render(){
    select.setAttribute('aria-label','Invoice for delivery row '+(index+1));
    select.onchange=()=>{row.invoiceNumber=select.value;render()};
    tr.insertCell().append(select);
+   tr.insertCell().textContent=row.order||'';
+   tr.insertCell().textContent=row.customerOrder||'';
    tr.insertCell().textContent=row.source;
    tr.insertCell().append(button('Remove',()=>{rows.splice(index,1);render()}));
   });
@@ -102,9 +105,9 @@ $('demo').onclick=()=>{
  if((rows.length||pages.length)&&!example&&!confirm('Replace this review with example data?'))return;
  rows=[];pages=[];example=true;$('analysis-progress').hidden=true;
  const batch=Symbol();
- pages.push({kind:'invoice',batch,source:'Example invoice',invoice:{number:'000123456789012345',address:'Example Warehouse, 10 Harbor Road'}});
+ pages.push({kind:'invoice',batch,source:'Example invoice',invoice:{order:'1381000',number:'000123456789012345',address:'Example Warehouse, 10 Harbor Road'}});
  for(const delivery of ['1000001','1000002','1000003']){
-  rows.push({delivery,batch,source:'Example note '+delivery});
+  rows.push({delivery,batch,order:'1381000',source:'Example note '+delivery});
  }
 tab='findings';$('status').textContent='Illustrative example · 3 deliveries';render()
 };

@@ -28,21 +28,15 @@ export async function openOgl(file){
  }
  throw Error('Column I of the first data row must be headed Dely no. Choose the OGL .xlsx export.');
 }
-export function matchOgl(book,notes,invoiceFor){
- const deliveries=new Map(),findings=[];
+export function matchOgl(book,links){
+ const deliveries=new Map([...links].filter(([,invoice])=>invoice));
+ const findings=[];
  let matchedRows=0;
- for(const note of notes){
-  const key=note.delivery?.trim();
-  if(!key)continue;
-  if(!deliveries.has(key))deliveries.set(key,new Set());
-  deliveries.get(key).add(invoiceFor(note));
- }
  const matches=new Map();
- for(const [key,invoices] of deliveries){
+ for(const [key,invoice] of deliveries){
   const count=book.counts.get(key)||0;
-  const invoice=invoices.size===1?[...invoices][0]:'';
   if(count){matches.set(key,invoice);matchedRows+=count}
-  if(!count||!invoice)findings.push({level:'Review',reference:key,source:book.file.name,title:count?'Invoice assignment needs review':'Delivery missing from OGL',detail:count?'Select a consistent invoice for this delivery under Extracted rows. Column W stays blank until resolved.':'No item row has this delivery number in column I.'});
+  if(!count)findings.push({level:'Review',reference:key,source:book.file.name,title:'Delivery missing from OGL',detail:'No item row has this linked delivery number in column I.'});
  }
  return {matches,matchedRows,findings,total:deliveries.size};
 }
