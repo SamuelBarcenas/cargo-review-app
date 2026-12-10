@@ -3,7 +3,7 @@ import {invoiceLines} from './invoice.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.min.mjs',import.meta.url).href;
 const asset=f=>new URL('./lib/'+f,import.meta.url).href;
 export async function scanner(){const worker=await Tesseract.createWorker('eng',1,{workerPath:asset('worker.min.js'),corePath:asset('tesseract-core-lstm.wasm.js'),langPath:asset('')});await worker.setParameters({tessedit_pageseg_mode:'11'});return worker}
-export async function scan(file,worker,receive,progress,kind){
+export async function scan(file,worker,receive,progress){
  const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,wasmUrl:asset("wasm/")}).promise;
  try{for(let i=1;i<=doc.numPages;i++){
   const source=file.name+' · p. '+i;
@@ -15,15 +15,15 @@ export async function scan(file,worker,receive,progress,kind){
   try{
    const {data}=await worker.recognize(c,{}, {blocks:true,text:true});
    const words=(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words))).map(w=>({t:w.text,confidence:w.confidence,x:w.bbox.x0/c.width,y:(w.bbox.y0+w.bbox.y1)/2/c.height}));
+   const kind=pageKind(data.text);
    if(kind==='invoice'){
-    const recognized=/customs\s+invoice/i.test(data.text);
-    const lines=recognized?await invoiceLines(words,c,worker,source):[];
+    const lines=await invoiceLines(words,c,worker,source);
     const warnings=lines.flatMap((row,i)=>row.at(-1)?[{reference:[row[0]?'Invoice '+row[0]:'',row[6]?'article '+row[6]:'line '+(i+1)].filter(Boolean).join(', '),detail:row.at(-1)}]:[]);
     const issue=lines.length?warnings.map(w=>w.reference+' — '+w.detail).join('\n'):'No invoice lines recognized. Verify the source page.';
     receive({source,image,text:data.text,kind,invoiceLines:lines,warnings,issue},[]);
     c.width=c.height=0;page.cleanup();continue;
    }
-   const parsed=parse(words,data.text,source);
+   const parsed=parse(words,kind,source);
    await worker.setParameters({tessedit_pageseg_mode:'7'});
    for(const r of parsed.rows){
     const note=r.type==='Note';
@@ -43,14 +43,19 @@ export async function scan(file,worker,receive,progress,kind){
     }
    }
    await worker.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:''});
-   receive({source,image,text:data.text,issue:parsed.issue},parsed.rows);
+   receive({source,image,kind,text:data.text,issue:parsed.issue},parsed.rows);
   }catch(e){receive({source,image,issue:'OCR failed. Review the scan and enter the rows. '+e.message},[])}
   c.width=c.height=0;page.cleanup();
  }}finally{await doc.destroy()}
 }
-export function parse(words,text,source){
- const note=/DELIVERY\s+NOTE/i.test(text),pack=/PACKING\s+LIST/i.test(text);
- if(!note&&!pack)return {rows:[],issue:'Unrecognized page type. Check whether this is a delivery note or packing list.'};
+function pageKind(text){
+ const headings=[['invoice',/\bcustoms\s+invoice\b/i],['note',/\bdelivery\s+note\b/i],['packing',/\bpacking\s+list\b/i]];
+ const matches=headings.filter(([,heading])=>heading.test(text));
+ return matches.length===1?matches[0][0]:'unknown';
+}
+export function parse(words,kind,source){
+ const note=kind==='note';
+ if(!note&&kind!=='packing')return {rows:[],issue:'Could not identify a single document heading. Check this source page.'};
  const at=(x1,x2,y1,y2)=>words.filter(w=>w.x>=x1&&w.x<x2&&w.y>=y1&&w.y<y2);
  const delivery=at(.655,.809,.205,.26).find(w=>/^\d{7}$/.test(w.t))?.t||'';
  const anchors=at(note?.145:.245,note?.25:.385,.60,.91).filter(w=>/^\d{5,8}$/.test(w.t));

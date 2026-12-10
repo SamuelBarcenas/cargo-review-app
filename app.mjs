@@ -22,7 +22,7 @@ function render(){
   const b=table([...Object.values(fields),'']);rows.forEach((r,i)=>{const tr=b.insertRow();Object.keys(fields).forEach(k=>{const input=el(k==='type'?'select':'input');if(k==='type')for(const t of ['Note','Packing'])input.append(el('option',t));input.value=r[k]??'';input.setAttribute('aria-label',fields[k]+' row '+(i+1));input.onchange=()=>{r[k]=input.value.trim();render()};tr.insertCell().append(input)});tr.insertCell().append(button('Remove',()=>{rows.splice(i,1);render()}))});
  }else{
   if(!pages.length)$('panel').append(el('p',example?'The example uses illustrative rows. Import PDFs to inspect scans.':'Imported pages appear here.'));
-  pages.forEach(pg=>{const d=el('details');d.append(el('summary',(pg.kind==='invoice'?'Customs invoice · ':'')+pg.source+(pg.issue?' · Review required':'')));if(pg.issue){d.append(el('p',pg.issue),button('Mark page reviewed',()=>{pg.issue='';render()}))}if(pg.image){const im=el('img');im.src=pg.image;im.alt=pg.source;d.append(im)}d.append(el('pre',pg.text||''));$('panel').append(d)});
+  pages.forEach(pg=>{const d=el('details');d.append(el('summary',(({invoice:'Customs invoice',note:'Delivery note',packing:'Packing list'}[pg.kind]||'Unclassified')+' · ')+pg.source+(pg.issue?' · Review required':'')));if(pg.issue){d.append(el('p',pg.issue),button('Mark page reviewed',()=>{pg.issue='';render()}))}if(pg.image){const im=el('img');im.src=pg.image;im.alt=pg.source;d.append(im)}d.append(el('pre',pg.text||''));$('panel').append(d)});
  }
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
@@ -34,8 +34,8 @@ $('demo').onclick=()=>{
  parts.forEach((q,i)=>rows.push({...key,type:'Packing',qty:q,uom:'EA',weight:10,length:len,package:String(i+1),source:'Example packing list '+delivery}));
  }tab='findings';$('status').textContent='Illustrative example · 3 deliveries';render()
 };
-async function ingest(files,kind){
- if(busy||!files.length)return;busy=true;$('invoice-files').disabled=$('files').disabled=$('demo').disabled=true;
+async function ingest(files){
+ if(busy||!files.length)return;busy=true;$('files').disabled=$('demo').disabled=true;
  if(example){example=false;rows=[];pages=[]}render();let worker;
  const bar=$('page-progress'),box=$('analysis-progress'),count=$('page-count');
  let processed=0,errors=0;
@@ -45,27 +45,25 @@ async function ingest(files,kind){
   for(const [index,file] of files.entries()){
    const label='File '+(index+1)+' of '+files.length+' · '+file.name;
    $('status').textContent='Opening '+label;bar.removeAttribute('value');count.textContent='Counting pages…';
-   if(!/\.pdf$/i.test(file.name)){errors++;pages.push({source:file.name,kind,issue:'Unsupported file. Choose a PDF.'});continue}
+   if(!/\.pdf$/i.test(file.name)){errors++;pages.push({source:file.name,issue:'Unsupported file. Choose a PDF.'});continue}
    try{await scan(file,worker,(pg,lines)=>{
-    pages.push({...pg,kind});rows.push(...lines);processed++;bar.value++;
+    pages.push(pg);rows.push(...lines);processed++;bar.value++;
     if(pg.issue?.startsWith('OCR failed.'))errors++;
     count.textContent=bar.value+' of '+bar.max+' pages processed';render();
    },(page,total)=>{
     bar.max=total;bar.value=page-1;count.textContent=(page-1)+' of '+total+' pages processed';
     $('status').textContent=label+' · Analyzing page '+page+' of '+total;
-   },kind)}catch(e){errors++;pages.push({source:file.name,kind,issue:'Could not finish reading this PDF. '+e.message})}
+   })}catch(e){errors++;pages.push({source:file.name,issue:'Could not finish reading this PDF. '+e.message})}
   }
-  tab=kind==='invoice'?'pages':'findings';
+  tab='findings';
   $('status').textContent=errors?'Analysis finished with errors. Check Source pages.':'Analysis complete. Results are ready.';
   bar.hidden=Boolean(errors);bar.style.display=errors?'none':'block';
   count.textContent=processed+' '+(processed===1?'page':'pages')+' processed across this upload.';
- }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{if(worker)await worker.terminate();busy=false;$('invoice-files').disabled=$('files').disabled=$('demo').disabled=false;$('files').value=$('invoice-files').value='';render()}
+ }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{if(worker)await worker.terminate();busy=false;$('files').disabled=$('demo').disabled=false;$('files').value='';render()}
 }
-for(const [input,zone,kind] of [['files','drop','delivery'],['invoice-files','invoice-drop','invoice']]){
- $(input).onchange=e=>ingest([...e.target.files],kind);
- $(zone).ondragover=e=>e.preventDefault();
- $(zone).ondrop=e=>{e.preventDefault();ingest([...e.dataTransfer.files],kind)};
-}
+$('files').onchange=e=>ingest([...e.target.files]);
+$('drop').ondragover=e=>e.preventDefault();
+$('drop').ondrop=e=>{e.preventDefault();ingest([...e.dataTransfer.files])};
 $('invoice-xlsx').onclick=()=>{
  const invoices=pages.filter(p=>p.kind==='invoice');
  download([['Invoice lines',[invoiceHeaders,...invoices.flatMap(p=>p.invoiceLines||[])]],
