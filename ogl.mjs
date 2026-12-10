@@ -44,7 +44,7 @@ function textCell(address,text){
  const safe=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
  return '<c r="'+address+'" t="inlineStr"><is><t>'+safe+'</t></is></c>';
 }
-export async function downloadOgl(book,{matches}){
+export async function downloadOgl(book,{matches},unmatched){
  const zip=await JSZip.loadAsync(await book.file.arrayBuffer());
  let header=true;
  const result=book.sheet.replace(rowPattern,row=>{
@@ -57,8 +57,43 @@ export async function downloadOgl(book,{matches}){
   return row.replace(/ spans="[^"]*"/,'').replace('</row>',added+'</row>');
  }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)[A-Z]+(\d+")/,'$1X$2');
  zip.file(book.entry,result);
+ await addUnmatchedSheet(zip,unmatched);
  const url=URL.createObjectURL(await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:1}}));
  const link=document.createElement('a');
  link.href=url;link.download=book.file.name.replace(/\.xlsx$/i,'')+' - matched.xlsx';link.click();
  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+async function addUnmatchedSheet(zip,records){
+ const workbookPath='xl/workbook.xml',relsPath='xl/_rels/workbook.xml.rels',typesPath='[Content_Types].xml';
+ const read=async path=>xml(await zip.file(path).async('string'));
+ const [workbook,rels,types]=await Promise.all([workbookPath,relsPath,typesPath].map(read));
+ const sheets=workbook.getElementsByTagName('sheets')[0];
+ const existing=[...sheets.children];
+ const id=Math.max(0,...existing.map(s=>Number(s.getAttribute('sheetId'))))+1;
+ const names=new Set(existing.map(s=>s.getAttribute('name').toLowerCase()));
+ let name='Unmatched',suffix=2;
+ while(names.has(name.toLowerCase()))name='Unmatched '+suffix++;
+ let n=id;
+ while(zip.file('xl/worksheets/sheet'+n+'.xml'))n++;
+ const path='worksheets/sheet'+n+'.xml';
+ const relationIds=new Set([...rels.documentElement.children].map(r=>r.getAttribute('Id')));
+ let k=1;
+ while(relationIds.has('rId'+k))k++;
+ const rid='rId'+k;
+ const relNs='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+ function append(doc,parent,tag,attributes){
+  const node=doc.createElementNS(parent.namespaceURI,tag);
+  for(const [key,value] of Object.entries(attributes))node.setAttribute(key,value);
+  parent.appendChild(node);
+  return node;
+ }
+ const sheet=append(workbook,sheets,'sheet',{name,sheetId:id});
+ sheet.setAttributeNS(relNs,'r:id',rid);
+ append(rels,rels.documentElement,'Relationship',{Id:rid,Type:relNs+'/worksheet',Target:path});
+ append(types,types.documentElement,'Override',{PartName:'/xl/'+path,ContentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'});
+ const headers=['Invoice No.','Consignee (Name and Postal Address)','Delivery number','Order number','Customer order number','Source PDF / page','Reason'];
+ const data=[headers,...records].map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>textCell(String.fromCharCode(65+j)+(i+1),String(v??''))).join('')+'</row>').join('');
+ const cols=[23,55,20,20,24,52,34].map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('');
+ zip.file('xl/'+path,'<worksheet xmlns="'+sheets.namespaceURI+'"><cols>'+cols+'</cols><sheetData>'+data+'</sheetData></worksheet>');
+ for(const [path,doc] of [[workbookPath,workbook],[relsPath,rels],[typesPath,types]])zip.file(path,new XMLSerializer().serializeToString(doc));
 }

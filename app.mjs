@@ -1,4 +1,4 @@
-import {resolveInvoice,deliveryLinks} from './links.mjs';
+import {resolveInvoice,deliveryLinks,unmatchedRecords} from './links.mjs';
 import {openOgl,matchOgl,downloadOgl} from './ogl.mjs';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
@@ -25,7 +25,11 @@ $('ogl-file').onchange=async e=>{
 };
 $('ogl-download').onclick=async()=>{
  oglBusy=true;oglMessage='Preparing matched workbook…';render();
- try{await downloadOgl(ogl,matchOgl(ogl,deliveryLinks(rows,pages)));oglMessage=''}
+ try{
+  const links=deliveryLinks(rows,pages);
+  await downloadOgl(ogl,matchOgl(ogl,links),unmatchedRecords(rows,pages,links,ogl));
+  oglMessage='';
+ }
  catch(error){oglMessage='Download failed. '+error.message}
  finally{oglBusy=false;render()}
 };
@@ -61,7 +65,7 @@ function render(){
  const match=ogl?matchOgl(ogl,deliveryLinks(rows,pages)):null;
  $('ogl-status').textContent=oglMessage||(ogl?match.matches.size+' of '+match.total+' linked deliveries found in OGL · '+match.matchedRows+' OGL rows matched.':'');
  $('ogl-file').disabled=oglBusy;
- $('ogl-download').disabled=busy||oglBusy||!match?.total;
+ $('ogl-download').disabled=busy||oglBusy||!ogl||(!rows.length&&!pages.some(p=>p.invoice));
  const report=review();$('panel').replaceChildren();
  $('pairs').textContent=invoiceSheet(pages)[1].length-1;$('exact').textContent=noteSheet()[1].length-1;$('review').textContent=report.findings.filter(f=>f.level==='Review').length;
  $('export').disabled=busy||(!rows.length&&!pages.length);
