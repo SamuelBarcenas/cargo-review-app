@@ -77,4 +77,35 @@ $('notes-xlsx').onclick=()=>{
  const notes=rows.filter(r=>r.type==='Note');
  download([['Delivery notes',[keys.map(k=>labels[k]),...notes.map(r=>keys.map(k=>r[k]??''))]]],'Delivery notes.xlsx');
 };
-$('export').onclick=()=>{const f=evaluate(rows,pages).findings;const invoices=pages.filter(pg=>pg.kind==='invoice');download([['Findings',[['Result','Check','Delivery no','Item number','Invoice / article','Evidence','Sources'],...f.map(r=>[r.level,r.title,r.delivery,r.item,r.reference||'',r.detail,r.source])]],['Extracted rows',[Object.values(fields),...rows.map(r=>Object.keys(fields).map(k=>r[k]??''))]],...(invoices.length?[['Customs invoice pages',[['Source page','OCR text','Review note'],...invoices.map(pg=>[pg.source,pg.text||'',pg.issue||''])]]]:[])])};render();
+$('export').onclick=()=>{
+ const {findings,pairs,exact}=evaluate(rows,pages);
+ const ordered=[...findings].sort((a,b)=>(a.level!=='Review')-(b.level!=='Review')||a.title.localeCompare(b.title));
+ const counts=new Map();
+ for(const {level,title} of ordered){
+  if(!counts.has(level))counts.set(level,new Map());
+  const checks=counts.get(level);
+  checks.set(title,(checks.get(title)||0)+1);
+ }
+ const summary=[
+  ['Review summary','Count'],
+  ['Document pairs',pairs],
+  ['Total findings',findings.length],
+  ['Needs review',findings.filter(f=>f.level==='Review').length],
+  ['Exact quantity matches',exact],
+  [],['Finding type','Count','Result']
+ ];
+ for(const [level,checks] of counts){
+  for(const [title,count] of checks)summary.push([title,count,level]);
+ }
+ if(!findings.length)summary.push(['No findings in this review',0]);
+ const tabs=[
+  ['Summary',summary],
+  ['Findings',[['Result','Check','Delivery no','Item number','Invoice / article','Evidence','Sources'],
+   ...ordered.map(f=>[f.level,f.title,f.delivery,f.item,f.reference||'',f.detail,f.source])]],
+  ['Extracted rows',[Object.values(fields),...rows.map(r=>Object.keys(fields).map(k=>r[k]??''))]]
+ ];
+ const invoices=pages.filter(pg=>pg.kind==='invoice');
+ if(invoices.length)tabs.push(['Customs invoice pages',[['Source page','OCR text','Review note'],...invoices.map(pg=>[pg.source,pg.text||'',pg.issue||''])]]);
+ download(tabs);
+};
+render();
