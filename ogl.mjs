@@ -44,18 +44,18 @@ function textCell(address,text){
  const safe=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
  return '<c r="'+address+'" t="inlineStr"><is><t>'+safe+'</t></is></c>';
 }
-export async function downloadOgl(book,{matches},unmatched){
+export async function downloadOgl(book,{matches},unmatched,addresses){
  const zip=await JSZip.loadAsync(await book.file.arrayBuffer());
  let header=true;
  const result=book.sheet.replace(rowPattern,row=>{
   const key=readKey(row,book.strings);
   if(!header&&!matches.has(key))return row;
   const index=row.match(/\br="(\d+)"/)[1];
-  const added=header?textCell('W'+index,'Invoice No.')+textCell('X'+index,'Delivery number'):
-    (matches.get(key)?textCell('W'+index,matches.get(key)):'')+textCell('X'+index,key);
+  const added=header?textCell('W'+index,'Invoice No.')+textCell('X'+index,'Delivery number')+textCell('Y'+index,'Consignee (Name and Postal Address)'):
+    (matches.get(key)?textCell('W'+index,matches.get(key)):'')+textCell('X'+index,key)+textCell('Y'+index,addresses.get(matches.get(key))||'');
   header=false;
   return row.replace(/ spans="[^"]*"/,'').replace('</row>',added+'</row>');
- }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)[A-Z]+(\d+")/,'$1X$2');
+ }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)[A-Z]+(\d+")/,'$1Y$2');
  zip.file(book.entry,result);
  await addUnmatchedSheet(zip,unmatched);
  const url=URL.createObjectURL(await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:1}}));

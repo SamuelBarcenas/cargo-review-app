@@ -27,15 +27,19 @@ $('ogl-download').onclick=async()=>{
  oglBusy=true;oglMessage='Preparing matched workbook…';render();
  try{
   const links=deliveryLinks(rows,pages);
-  await downloadOgl(ogl,matchOgl(ogl,links),unmatchedRecords(rows,pages,links,ogl));
+  const addresses=invoiceAddresses();
+  await downloadOgl(ogl,matchOgl(ogl,links),unmatchedRecords(rows,pages,links,ogl,addresses),addresses);
   oglMessage='';
  }
  catch(error){oglMessage='Download failed. '+error.message}
  finally{oglBusy=false;render()}
 };
+function invoiceAddresses(){
+ return new Map(invoiceSheet(pages)[1].slice(1).filter(([number])=>number));
+}
 function noteSheet(){
- const numbers=new Set(rows.map(r=>r.delivery).filter(Boolean));
- return ['Delivery notes',[['Delivery number'],...Array.from(numbers,n=>[n])]];
+ const addresses=invoiceAddresses();
+ return ['Delivery notes',[['Delivery number',...invoiceHeaders],...Array.from(deliveryLinks(rows,pages),([delivery,number])=>[delivery,number,addresses.get(number)||''])]];
 }
 function invoiceFor(row){
  return resolveInvoice(row,pages);
@@ -51,7 +55,7 @@ function combinedSheets(){
  for(const [number,address] of invoiceSheet(pages)[1].slice(1)){
   const deliveries=[...(groups.get(number)||[])];
   if(!deliveries.length)deliveries.push('');
-  deliveries.forEach((delivery,i)=>sheet.push([i?'':number,i?'':(address||'').replace(/\s+/g,' ').trim(),delivery]));
+  deliveries.forEach(delivery=>sheet.push([number,(address||'').replace(/\s+/g,' ').trim(),delivery]));
  }
  if(unassigned.length){
   sheet[0].push('Review');

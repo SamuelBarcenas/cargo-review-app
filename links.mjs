@@ -32,7 +32,7 @@ export function deliveryLinks(rows,pages){
  }
  return new Map([...candidates].map(([delivery,values])=>[delivery,values.size===1?[...values][0]:'']));
 }
-export function unmatchedRecords(rows,pages,links,book){
+export function unmatchedRecords(rows,pages,links,book,addresses){
  const records=[],linkedInvoices=new Set([...links.values()].filter(Boolean));
  const invoicePages=pages.filter(p=>p.invoice);
  for(const page of invoicePages){
@@ -45,8 +45,7 @@ export function unmatchedRecords(rows,pages,links,book){
  for(const row of rows){
   const number=links.get(row.delivery);
   if(number&&book.counts.has(row.delivery))continue;
-  const invoice=number?invoicePages.find(p=>p.invoice.number===number)?.invoice:null;
-  records.push([number,invoice?.address,row.delivery,row.order,row.customerOrder,row.source,
+  records.push([number,addresses.get(number),row.delivery,row.order,row.customerOrder,row.source,
    !row.delivery?'Delivery number unreadable':number?'Delivery missing from OGL':'No confirmed invoice for delivery']);
  }
  return records;
