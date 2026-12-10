@@ -17,7 +17,8 @@ function review(){
 $('ogl-file').onchange=async e=>{
  const file=e.target.files[0];
  if(!file)return;
- ogl=null;oglBusy=true;oglMessage='Reading '+file.name+'…';render();
+ $('ogl-name').textContent=file.name;
+ ogl=null;oglBusy=true;oglMessage='Reading workbook…';render();
  try{ogl=await openOgl(file);oglMessage=''}
  catch(error){oglMessage='Could not load workbook. '+error.message}
  finally{oglBusy=false;e.target.value='';render()}
@@ -58,7 +59,7 @@ function table(headers){const t=el('table'),tr=t.createTHead().insertRow();heade
 function button(label,fn){const b=el('button',label);b.onclick=fn;return b}
 function render(){
  const match=ogl?matchOgl(ogl,deliveryLinks(rows,pages)):null;
- $('ogl-status').textContent=oglMessage||(ogl?ogl.file.name+' · '+match.matches.size+' of '+match.total+' linked deliveries found in OGL · '+match.matchedRows+' OGL rows matched.':'');
+ $('ogl-status').textContent=oglMessage||(ogl?match.matches.size+' of '+match.total+' linked deliveries found in OGL · '+match.matchedRows+' OGL rows matched.':'');
  $('ogl-file').disabled=oglBusy;
  $('ogl-download').disabled=busy||oglBusy||!match?.total;
  const report=review();$('panel').replaceChildren();
@@ -103,7 +104,7 @@ function render(){
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
 $('demo').onclick=()=>{
  if((rows.length||pages.length)&&!example&&!confirm('Replace this review with example data?'))return;
- rows=[];pages=[];example=true;$('analysis-progress').hidden=true;
+ $('shipment-names').replaceChildren();rows=[];pages=[];example=true;$('analysis-progress').hidden=true;
  const batch=Symbol();
  pages.push({kind:'invoice',batch,source:'Example invoice',invoice:{order:'1381000',number:'000123456789012345',address:'Example Warehouse, 10 Harbor Road'}});
  for(const delivery of ['1000001','1000002','1000003']){
@@ -113,6 +114,7 @@ tab='findings';$('status').textContent='Illustrative example · 3 deliveries';re
 };
 async function ingest(files){
  if(busy||!files.length)return;busy=true;$('files').disabled=$('demo').disabled=true;
+ for(const file of files)$('shipment-names').append(el('div',file.name));
  if(example){example=false;rows=[];pages=[]}render();let worker;
  const bar=$('page-progress'),box=$('analysis-progress'),count=$('page-count');
  let processed=0,errors=0;
