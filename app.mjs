@@ -1,6 +1,6 @@
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
-import {invoiceHeaders} from './invoice.mjs';
+import {invoiceSheet} from './invoice.mjs';
 const $=id=>document.getElementById(id),el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 let rows=[],pages=[],tab='findings',busy=false,example=false;
 const fields={type:'Document',delivery:'Delivery no',line:'Line',item:'Item number',qty:'Quantity',uom:'UOM',ordered:'Ordered',remaining:'Remaining',package:'Package ID / SSCC',count:'Package count',weight:'Gross kg',length:'Package length (m)',source:'Source page'};
@@ -65,9 +65,7 @@ $('files').onchange=e=>ingest([...e.target.files]);
 $('drop').ondragover=e=>e.preventDefault();
 $('drop').ondrop=e=>{e.preventDefault();ingest([...e.dataTransfer.files])};
 $('invoice-xlsx').onclick=()=>{
- const invoices=pages.filter(p=>p.kind==='invoice');
- download([['Invoice lines',[invoiceHeaders,...invoices.flatMap(p=>p.invoiceLines||[])]],
- ['Source pages',[['Page','Extracted lines','Review note','OCR text'],...invoices.map(p=>[p.source,p.invoiceLines?.length||0,p.issue||'',p.text||''])]]],'Customs invoice lines.xlsx');
+ download([invoiceSheet(pages)],'Customs invoices.xlsx');
 };
 $('notes-xlsx').onclick=()=>{
  const keys=['delivery','line','item','name','qty','uom','ordered','remaining','count','weight','origin','hs','alias','source'];
@@ -102,8 +100,7 @@ $('export').onclick=()=>{
    ...ordered.map(f=>[f.level,f.title,f.delivery,f.item,f.reference||'',f.detail,f.source])]],
   ['Extracted rows',[Object.values(fields),...rows.map(r=>Object.keys(fields).map(k=>r[k]??''))]]
  ];
- const invoices=pages.filter(pg=>pg.kind==='invoice');
- if(invoices.length)tabs.push(['Customs invoice pages',[['Source page','OCR text','Review note'],...invoices.map(pg=>[pg.source,pg.text||'',pg.issue||''])]]);
+ if(pages.some(pg=>pg.invoice))tabs.push(invoiceSheet(pages));
  download(tabs);
 };
 render();

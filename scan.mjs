@@ -1,5 +1,5 @@
 import * as pdfjs from './lib/pdf.min.mjs';
-import {invoiceLines} from './invoice.mjs';
+import {readInvoice} from './invoice.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.min.mjs',import.meta.url).href;
 const asset=f=>new URL('./lib/'+f,import.meta.url).href;
 export async function scanner(){const worker=await Tesseract.createWorker('eng',1,{workerPath:asset('worker.min.js'),corePath:asset('tesseract-core-lstm.wasm.js'),langPath:asset('')});await worker.setParameters({tessedit_pageseg_mode:'11'});return worker}
@@ -17,10 +17,10 @@ export async function scan(file,worker,receive,progress){
    const words=(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words))).map(w=>({t:w.text,confidence:w.confidence,x:w.bbox.x0/c.width,y:(w.bbox.y0+w.bbox.y1)/2/c.height}));
    const kind=pageKind(data.text);
    if(kind==='invoice'){
-    const lines=await invoiceLines(words,c,worker,source);
-    const warnings=lines.flatMap((row,i)=>row.at(-1)?[{reference:[row[0]?'Invoice '+row[0]:'',row[6]?'article '+row[6]:'line '+(i+1)].filter(Boolean).join(', '),detail:row.at(-1)}]:[]);
-    const issue=lines.length?warnings.map(w=>w.reference+' — '+w.detail).join('\n'):'No invoice lines recognized. Verify the source page.';
-    receive({source,image,text:data.text,kind,invoiceLines:lines,warnings,issue},[]);
+    const invoice=await readInvoice(words,c,worker);
+    const missing=[!invoice.number&&'Invoice No.',!invoice.address&&'Consignee (Name and Postal Address)'].filter(Boolean);
+    const issue=missing.length?'Check the scan for '+missing.join(' and ')+'.':'';
+    receive({source,image,kind,invoice,issue,text:[invoice.number,invoice.address].filter(Boolean).join('\n')},[]);
     c.width=c.height=0;page.cleanup();continue;
    }
    const parsed=parse(words,kind,source);
@@ -51,6 +51,7 @@ export async function scan(file,worker,receive,progress){
 function pageKind(text){
  const headings=[['invoice',/\bcustoms\s+invoice\b/i],['note',/\bdelivery\s+note\b/i],['packing',/\bpacking\s+list\b/i]];
  const matches=headings.filter(([,heading])=>heading.test(text));
+ if(!matches.length&&/\bcustoms\b/i.test(text)&&/invoice\s+no\b/i.test(text)&&/consignee/i.test(text))return 'invoice';
  return matches.length===1?matches[0][0]:'unknown';
 }
 export function parse(words,kind,source){

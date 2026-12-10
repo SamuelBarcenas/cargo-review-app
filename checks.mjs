@@ -41,5 +41,17 @@ export function evaluate(rows,pages){
    for(const w of pg.warnings)findings.push({level:'Review',title:'Check invoice extraction',delivery:'',item:'',reference:w.reference,detail:w.detail,source:pg.source});
   }else add('Review','Source page needs review','','',pg.issue,pg.source);
  }
+ const invoicePages=new Map();
+ for(const pg of pages){
+  const invoice=pg.invoice;
+  if(!invoice?.number||!invoice.address)continue;
+  const prior=invoicePages.get(invoice.number);
+  if(!prior){invoicePages.set(invoice.number,pg);continue}
+  if(prior.invoice.address.replace(/\s+/g,' ')!==invoice.address.replace(/\s+/g,' ')){
+   findings.push({level:'Review',title:'Consignee readings differ',reference:'Invoice '+invoice.number,
+    detail:'Compare the printed consignee on both pages. OCR read “'+prior.invoice.address+'” and “'+invoice.address+'”.',
+    source:prior.source+' / '+pg.source});
+  }
+ }
  return {findings,exact,pairs:pairs.size};
 }
