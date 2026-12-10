@@ -1,8 +1,29 @@
+import {openOgl,matchOgl,downloadOgl} from './ogl.mjs';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
 const $=id=>document.getElementById(id),el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 let rows=[],pages=[],tab='findings',busy=false,example=false;
+let ogl=null,oglBusy=false,oglMessage='';
+function review(){
+ const report=evaluate(rows,pages);
+ if(ogl)report.findings.push(...matchOgl(ogl,rows,invoiceFor).findings);
+ return report;
+}
+$('ogl-file').onchange=async e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ ogl=null;oglBusy=true;oglMessage='Reading '+file.name+'…';render();
+ try{ogl=await openOgl(file);oglMessage=''}
+ catch(error){oglMessage='Could not load workbook. '+error.message}
+ finally{oglBusy=false;e.target.value='';render()}
+};
+$('ogl-download').onclick=async()=>{
+ oglBusy=true;oglMessage='Preparing matched workbook…';render();
+ try{await downloadOgl(ogl,matchOgl(ogl,rows,invoiceFor));oglMessage=''}
+ catch(error){oglMessage='Download failed. '+error.message}
+ finally{oglBusy=false;render()}
+};
 function noteSheet(){
  const numbers=new Set(rows.map(r=>r.delivery).filter(Boolean));
  return ['Delivery notes',[['Delivery number'],...Array.from(numbers,n=>[n])]];
@@ -35,7 +56,11 @@ function combinedSheets(){
 function table(headers){const t=el('table'),tr=t.createTHead().insertRow();headers.forEach(h=>tr.append(el('th',h)));$('panel').append(t);return t.createTBody()}
 function button(label,fn){const b=el('button',label);b.onclick=fn;return b}
 function render(){
- const report=evaluate(rows,pages);$('panel').replaceChildren();
+ const match=ogl?matchOgl(ogl,rows,invoiceFor):null;
+ $('ogl-status').textContent=oglMessage||(ogl?ogl.file.name+' · '+match.matches.size+' of '+match.total+' PDF delivery numbers matched · '+match.matchedRows+' OGL rows matched.':'');
+ $('ogl-file').disabled=oglBusy;
+ $('ogl-download').disabled=busy||oglBusy||!match?.total;
+ const report=review();$('panel').replaceChildren();
  $('pairs').textContent=invoiceSheet(pages)[1].length-1;$('exact').textContent=noteSheet()[1].length-1;$('review').textContent=report.findings.filter(f=>f.level==='Review').length;
  $('export').disabled=busy||(!rows.length&&!pages.length);
  $('combined-xlsx').disabled=busy||(!pages.some(p=>p.invoice)&&!rows.some(r=>r.delivery));
@@ -123,7 +148,7 @@ $('notes-xlsx').onclick=()=>{
  download([noteSheet()],'Delivery notes.xlsx');
 };
 $('export').onclick=()=>{
- const {findings}=evaluate(rows,pages);
+ const {findings}=review();
  const ordered=[...findings].sort((a,b)=>(a.level!=='Review')-(b.level!=='Review')||a.title.localeCompare(b.title));
  const counts=new Map();
  for(const {level,title} of ordered){
