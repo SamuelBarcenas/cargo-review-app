@@ -1,4 +1,4 @@
-import {orderFields} from './links.mjs';
+import {orderFields,itemLines} from './links.mjs';
 import * as pdfjs from './lib/pdf.min.mjs';
 import {readInvoice} from './invoice.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.min.mjs',import.meta.url).href;
@@ -7,7 +7,7 @@ export async function scanner(){const worker=await Tesseract.createWorker('eng',
 export async function scan(file,worker,receive,progress){
  const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,wasmUrl:asset("wasm/")}).promise;
  try{for(let i=1;i<=doc.numPages;i++){
-  const source=file.name+' · p. '+i;
+  const source=file.name+' Â· p. '+i;
   progress(i,doc.numPages);
   const page=await doc.getPage(i),view=page.getViewport({scale:2.6}),c=document.createElement('canvas');
   c.width=view.width;c.height=view.height;
@@ -18,7 +18,7 @@ export async function scan(file,worker,receive,progress){
    const words=(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words))).map(w=>({t:w.text,confidence:w.confidence,x:w.bbox.x0/c.width,y:(w.bbox.y0+w.bbox.y1)/2/c.height}));
    const kind=pageKind(data.text);
    if(kind==='invoice'){
-    const invoice={...await readInvoice(words,c,worker),...orderFields(words,kind)};
+    const invoice={...await readInvoice(words,c,worker),...orderFields(words,kind),items:await readItems(words,kind,c,worker)};
     const missing=[!invoice.number&&'Invoice No.',!invoice.address&&'Consignee (Name and Postal Address)'].filter(Boolean);
     const issue=missing.length?'Check the scan for '+missing.join(' and ')+'.':'';
     receive({source,image,kind,invoice,issue,text:[invoice.number,invoice.address].filter(Boolean).join('\n')},[]);
@@ -28,7 +28,7 @@ export async function scan(file,worker,receive,progress){
     receive({source,kind},[]);
    }else if(kind==='note'){
     const delivery=readDeliveryNumber(words);
-    receive({source,image,kind,text:delivery},[{source,delivery,...orderFields(words,kind)}]);
+    receive({source,image,kind,text:delivery},[{source,delivery,...orderFields(words,kind),items:await readItems(words,kind,c,worker)}]);
    }else{
     receive({source,image,kind,issue:'Could not identify the document heading. Check this page.'},[]);
    }
@@ -51,4 +51,24 @@ function readDeliveryNumber(words){
   if(value)return value.t;
  }
  return inHeader.find(w=>w.x>=.655&&w.x<.809&&w.y>=.205&&w.y<.26&&/^\d{7}$/.test(w.t))?.t||'';
+}
+
+async function readItems(words,kind,canvas,worker){
+ const items=itemLines(words,kind);
+ async function field(left,right,y,alphabet,pattern){
+  const region={left:Math.floor(canvas.width*left),top:Math.floor(canvas.height*(y-.009)),width:Math.ceil(canvas.width*(right-left)),height:Math.ceil(canvas.height*.018)};
+  await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:alphabet});
+  const value=(await worker.recognize(canvas,{rectangle:region})).data.text.trim();
+  return pattern.test(value)?value:'';
+ }
+ try{
+  for(const item of items){
+   if(kind==='invoice'&&item.y&&!item.id)item.id=await field(.215,.30,item.y,'0123456789',/^\d+$/);
+   if(!item.origin&&(item.y||item.originY)){
+    const invoice=kind==='invoice';
+    item.origin=await field(invoice ? .63 : .50,invoice ? .69 : .565,item.y||item.originY,'ABCDEFGHIJKLMNOPQRSTUVWXYZ',/^[A-Z]{2}$/);
+   }
+  }
+  return items;
+ }finally{await worker.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:''})}
 }

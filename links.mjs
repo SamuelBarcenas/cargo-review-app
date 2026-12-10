@@ -8,7 +8,7 @@ export function orderFields(words,kind){
  });
  return {order:values[0].replace(/^0+(?=\d)/,''),customerOrder:values[1]};
 }
-export function resolveInvoice(row,pages){
+function orderInvoice(row,pages){
  if(row.invoiceNumber!==undefined)return row.invoiceNumber;
  const candidates=new Set();
  for(const {invoice} of pages){
@@ -23,14 +23,110 @@ export function resolveInvoice(row,pages){
  }
  return candidates.size===1?[...candidates][0]:'';
 }
-export function deliveryLinks(rows,pages){
- const candidates=new Map();
- for(const row of rows){
-  if(!row.delivery)continue;
-  if(!candidates.has(row.delivery))candidates.set(row.delivery,new Set());
-  candidates.get(row.delivery).add(resolveInvoice(row,pages));
+export function itemLines(words,kind){
+ const inBox=(left,right,top,bottom)=>words.filter(w=>w.x>=left&&w.x<right&&w.y>=top&&w.y<bottom);
+ const closest=(list,y)=>list.sort((a,b)=>Math.abs(a.y-y)-Math.abs(b.y-y))[0]?.t||'';
+ const id=/^(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]*$/i;
+ if(kind==='invoice'){
+  const anchors=inBox(.32,.47,.46,.89).filter(w=>/^\d{8}$/.test(w.t));
+  const articles=inBox(.19,.30,.46,.89).filter(w=>id.test(w.t));
+  const lines=anchors.map(w=>({
+   y:w.y,id:closest(articles.filter(a=>Math.abs(a.y-w.y)<.012),w.y),
+   code:w.t,origin:closest(inBox(.60,.73,w.y-.012,w.y+.012).filter(a=>/^[A-Z]{2}$/.test(a.t)),w.y)
+  }));
+  for(const a of articles)if(!anchors.some(w=>Math.abs(a.y-w.y)<.012))lines.push({id:a.t,code:'',origin:''});
+  return lines;
  }
- return new Map([...candidates].map(([delivery,values])=>[delivery,values.size===1?[...values][0]:'']));
+ const anchors=inBox(.14,.25,.57,.92).filter(w=>id.test(w.t)&&inBox(.04,.98,w.y-.007,w.y+.007).some(v=>(v.x<.10&&/^\d+$/.test(v.t))||(v.x>.75&&/^\d[\d,.]*$/.test(v.t)))).sort((a,b)=>a.y-b.y);
+ const codes=inBox(.49,.61,.57,.95).filter(w=>/^\d{8}$/.test(w.t));
+ const details=(a,b)=>inBox(.49,.61,a,b);
+ const lines=anchors.map((w,i)=>{
+  const values=details(w.y,anchors[i+1]?.y??.95);
+  return {id:w.t,originY:inBox(.24,.36,w.y,anchors[i+1]?.y??.95).find(a=>/^country$/i.test(a.t))?.y,code:values.find(a=>/^\d{8}$/.test(a.t))?.t||'',origin:values.find(a=>/^[A-Z]{2}$/.test(a.t))?.t||''};
+ });
+ for(const c of codes)if(!lines.some(l=>l.code===c.t))lines.push({id:'',code:c.t,origin:closest(details(c.y-.035,c.y+.008).filter(a=>/^[A-Z]{2}$/.test(a.t)),c.y)});
+ return lines;
+}
+function sameItem(a,b){
+ const exact=a.id&&b.id&&a.id.toUpperCase()===b.id.toUpperCase();
+ if(exact&&(!a.code||!b.code||a.code===b.code)&&(!a.origin||!b.origin||a.origin===b.origin))return 'Item number';
+ if(a.code&&a.code===b.code&&a.origin&&a.origin===b.origin)return 'CN/HS code and origin';
+ return '';
+}
+export function matchDelivery(notes,pages){
+ const items=notes.flatMap(r=>r.items||[]);
+ const manual=new Set(notes.filter(r=>r.invoiceNumber!==undefined).map(r=>r.invoiceNumber));
+ if(manual.size)return manual.size===1&&[...manual][0]?{number:[...manual][0],reason:'Invoice selected in review'}:{number:'',reason:'Invoice selection is blank or inconsistent across delivery pages'};
+ const orders=new Set(notes.map(r=>orderInvoice(r,pages)).filter(Boolean));
+ const batches=new Set(notes.map(r=>r.batch));
+ const local=pages.filter(p=>p.invoice&&batches.has(p.batch));
+ const pool=local.length?local:pages.filter(p=>p.invoice);
+ const candidates=new Map();
+ for(const p of pool){
+  if(!p.invoice.number)continue;
+  if(!candidates.has(p.invoice.number))candidates.set(p.invoice.number,[]);
+  candidates.get(p.invoice.number).push(...(p.invoice.items||[]));
+ }
+ const exact=[],classified=[];
+ for(const [number,lines] of candidates){
+  if(!items.length)continue;
+  if(items.every(i=>lines.some(l=>sameItem(i,l)==='Item number')))exact.push(number);
+  if(items.every(i=>lines.some(l=>sameItem(i,l))))classified.push(number);
+ }
+ const eligible=exact.length?exact:classified;
+ const order=orders.size===1?[...orders][0]:'';
+ if(orders.size>1||(order&&eligible.length&&!eligible.includes(order)))return {number:'',reason:'Item and order evidence points to different invoices'};
+ if(order)return {number:order,reason:eligible.includes(order)?'Order reference and item evidence':'Order reference'};
+ if(eligible.length===1&&notes.every(n=>n.items?.length))return {number:eligible[0],reason:exact.length?'Matching item numbers':'Inferred from CN/HS code and origin on every extracted item'};
+ let reason;
+ if(!pool.length)reason='No customs invoice available';
+ else if(!candidates.size)reason='Invoice number unreadable';
+ else if(eligible.length>1)reason='Items occur on multiple invoices: '+eligible.join(', ');
+ else if(!items.length)reason='No readable delivery item and no matching order reference';
+ else if(eligible.length===1)reason='At least one delivery page has no readable items';
+ else{
+  const lines=[...candidates.values()].flat();
+  const missing=items.filter(item=>!lines.some(line=>sameItem(item,line)));
+  reason=missing.length?'No matching invoice item for '+missing.map(i=>[i.id&&'item '+i.id,i.code?'HS '+i.code:'HS unreadable',i.origin||'origin unreadable'].filter(Boolean).join(' / ')).join(', '):'Delivery items are split across different invoices';
+ }
+ return {number:'',reason};
+}
+export function deliveryGroups(rows){
+ const groups=new Map();
+ for(const r of rows){
+  if(!r.delivery)continue;
+  if(!groups.has(r.delivery))groups.set(r.delivery,[]);
+  groups.get(r.delivery).push(r);
+ }
+ return groups;
+}
+export function deliveryLinks(rows,pages){
+ return new Map([...deliveryGroups(rows)].map(([key,notes])=>[key,matchDelivery(notes,pages).number]));
+}
+export function itemReport(rows,pages,addresses){
+ const data=[['Invoice No.','Consignee (Name and Postal Address)','Delivery number','Match or review reason','Delivery item','HS code','Origin','Invoice article','Delivery source page','Invoice source page']];
+ const covered=new Set(),linked=new Set();
+ for(const notes of [...deliveryGroups(rows).values(),...rows.filter(r=>!r.delivery).map(r=>[r])]){
+  const {number,reason}=notes[0].delivery?matchDelivery(notes,pages):{number:'',reason:'Delivery number unreadable'};
+  const invoices=pages.filter(p=>number&&p.invoice?.number===number);
+  if(number)linked.add(number);
+  for(const note of notes)for(const item of note.items?.length?note.items:[{}]){
+   const hits=invoices.flatMap(p=>(p.invoice.items||[]).filter(line=>sameItem(item,line)).map(line=>({line,p})));
+   for(const h of hits)covered.add(h.line);
+   const refs=hits.length?hits.map(h=>h.p):invoices;
+   const detail=number&&!hits.length?reason+'; item correspondence unverified':reason;
+   data.push([number,addresses.get(number),note.delivery,detail,item.id,item.code,item.origin,[...new Set(hits.map(h=>h.line.id).filter(Boolean))].join(', '),note.source,[...new Set(refs.map(p=>p.source))].join(' / ')]);
+  }
+ }
+ for(const p of pages){
+  if(!p.invoice){if(p.issue&&p.kind!=='note')data.push(['','','',p.issue,'','','','',p.source,'']);continue}
+  const inv=p.invoice;
+  for(const line of inv.items?.length?inv.items:[{}]){
+   if(covered.has(line)||(!inv.items?.length&&linked.has(inv.number)))continue;
+   data.push([inv.number,addresses.get(inv.number)||inv.address,'',inv.number?'No corresponding delivery item identified':'Invoice number unreadable','',line.code,line.origin,line.id,'',p.source]);
+  }
+ }
+ return ['Invoices and deliveries',data];
 }
 export function unmatchedRecords(rows,pages,links,book,addresses){
  const records=[],linkedInvoices=new Set([...links.values()].filter(Boolean));

@@ -1,4 +1,4 @@
-import {resolveInvoice,deliveryLinks,unmatchedRecords} from './links.mjs';
+import {matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs';
 import {openOgl,matchOgl,downloadOgl} from './ogl.mjs';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
@@ -9,7 +9,7 @@ let ogl=null,oglBusy=false,oglMessage='';
 function review(){
  const report=evaluate(rows,pages);
  for(const [delivery,number] of deliveryLinks(rows,pages)){
-  if(!number)report.findings.push({level:'Review',title:'Invoice link needs review',reference:delivery,detail:'Check the source order references and select the invoice under Extracted rows.',source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
+  if(!number)report.findings.push({level:'Review',title:'Invoice link needs review',reference:delivery,detail:matchDelivery(rows.filter(r=>r.delivery===delivery),pages).reason,source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
  }
  if(ogl)report.findings.push(...matchOgl(ogl,deliveryLinks(rows,pages)).findings);
  return report;
@@ -42,26 +42,10 @@ function noteSheet(){
  return ['Delivery notes',[['Delivery number',...invoiceHeaders],...Array.from(deliveryLinks(rows,pages),([delivery,number])=>[delivery,number,addresses.get(number)||''])]];
 }
 function invoiceFor(row){
- return resolveInvoice(row,pages);
+ return matchDelivery(row.delivery?rows.filter(r=>r.delivery===row.delivery):[row],pages).number;
 }
 function combinedSheets(){
- const groups=new Map(),unassigned=[];
- for(const [delivery,invoice] of deliveryLinks(rows,pages)){
-  if(!invoice){unassigned.push(delivery);continue}
-  if(!groups.has(invoice))groups.set(invoice,new Set());
-  groups.get(invoice).add(delivery);
- }
- const sheet=[[...invoiceHeaders,'Delivery number']];
- for(const [number,address] of invoiceSheet(pages)[1].slice(1)){
-  const deliveries=[...(groups.get(number)||[])];
-  if(!deliveries.length)deliveries.push('');
-  deliveries.forEach(delivery=>sheet.push([number,(address||'').replace(/\s+/g,' ').trim(),delivery]));
- }
- if(unassigned.length){
-  sheet[0].push('Review');
-  unassigned.forEach(delivery=>sheet.push(['','',delivery,'Invoice link needs review']));
- }
- return [['Invoices and deliveries',sheet]];
+ return [itemReport(rows,pages,invoiceAddresses())];
 }
 function table(headers){const t=el('table'),tr=t.createTHead().insertRow();headers.forEach(h=>tr.append(el('th',h)));$('panel').append(t);return t.createTBody()}
 function button(label,fn){const b=el('button',label);b.onclick=fn;return b}
@@ -73,7 +57,7 @@ function render(){
  const report=review();$('panel').replaceChildren();
  $('pairs').textContent=invoiceSheet(pages)[1].length-1;$('exact').textContent=noteSheet()[1].length-1;$('review').textContent=report.findings.filter(f=>f.level==='Review').length;
  $('export').disabled=busy||(!rows.length&&!pages.length);
- $('combined-xlsx').disabled=busy||(!pages.some(p=>p.invoice)&&!rows.some(r=>r.delivery));
+ $('combined-xlsx').disabled=busy||(!pages.length&&!rows.length);
  $('invoice-xlsx').disabled=busy||!pages.some(p=>p.kind==='invoice');
  $('notes-xlsx').disabled=busy||noteSheet()[1].length===1;
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
@@ -97,7 +81,10 @@ function render(){
    numbers.forEach(number=>select.append(new Option(number,number)));
    select.value=invoiceFor(row);
    select.setAttribute('aria-label','Invoice for delivery row '+(index+1));
-   select.onchange=()=>{row.invoiceNumber=select.value;render()};
+   select.onchange=()=>{
+    for(const other of rows)if(other===row||(row.delivery&&other.delivery===row.delivery))other.invoiceNumber=select.value;
+    render();
+   };
    tr.insertCell().append(select);
    tr.insertCell().textContent=row.order||'';
    tr.insertCell().textContent=row.customerOrder||'';
