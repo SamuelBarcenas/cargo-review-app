@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Custom invoice · Document workspace</title><link rel="stylesheet" href="style.css"></head><body>
 <header><b class="brand"><span class="logo">▤</span> Custom invoice</b><span>Document workspace</span></header>
-<main><div class="intro"><div><small>SHIPMENT OPERATIONS</small><h1>Custom invoice</h1><p>Compare delivery notes with the quantities recorded on packing lists.</p></div><button id="export" disabled>Export findings summary</button></div>
-<section class="upload" id="drop"><div class="fileicon">▤</div><div><h2>Custom invoice, Delivery notes</h2><p>Drop one PDF containing the customs invoices, delivery notes, and packing lists. Each page is identified on this device.</p></div><label class="primary">Upload shipment PDF<input id="files" type="file" accept="application/pdf,.pdf" multiple></label></section>
+<main><div class="intro"><div><small>SHIPMENT OPERATIONS</small><h1>Custom invoice</h1><p>Extract invoice details and delivery numbers from your shipment PDF.</p></div><button id="export" disabled>Export findings summary</button></div>
+<section class="upload" id="drop"><div class="fileicon">▤</div><div><h2>Custom invoice, Delivery notes</h2><p>Drop one combined PDF. Pages are read on this device and packing lists are skipped.</p></div><label class="primary">Upload shipment PDF<input id="files" type="file" accept="application/pdf,.pdf" multiple></label></section>
 <div class="tools"><button id="invoice-xlsx" disabled>Download invoice Excel</button><button id="notes-xlsx" disabled>Download delivery notes Excel</button></div>
 <div class="status"><span id="status" role="status">No documents loaded</span><button id="demo">Load example</button></div>
 <div id="analysis-progress" hidden><progress id="page-progress" aria-label="Pages processed in the current PDF"></progress><span id="page-count"></span></div>
-<div class="cards"><div>Document pairs<strong id="pairs">0</strong></div><div>Exact quantity matches<strong id="exact">0</strong></div><div>Needs review<strong id="review">0</strong></div></div>
+<div class="cards"><div>Customs invoices<strong id="pairs">0</strong></div><div>Delivery numbers<strong id="exact">0</strong></div><div>Needs review<strong id="review">0</strong></div></div>
 <nav aria-label="Report views"><button class="active" data-tab="findings">Findings</button><button data-tab="records">Extracted rows</button><button data-tab="pages">Source pages</button></nav>
 <section id="panel"></section></main><script src="lib/tesseract.min.js"></script><script src="lib/jszip.min.js"></script><script type="module" src="app.mjs"></script></body></html>
