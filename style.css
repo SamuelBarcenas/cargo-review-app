@@ -7,3 +7,8 @@ nav,.tools{flex-wrap:wrap}
 #history-view{background:white;border:1px solid #d5ded7;border-radius:10px;padding:16px}
 #history-rows td:first-child{overflow-wrap:anywhere;min-width:180px}
 #history-warning:not(:empty){background:#fff0d9;padding:12px 5vw}
+
+#pdf-history{white-space:nowrap}#drop>div:nth-child(2){min-width:0}
+#repeat{width:min(460px,94vw);border:0;border-radius:12px;padding:24px;color:inherit;overflow-wrap:anywhere}
+#repeat::backdrop{background:#102d2866}#repeat h2{margin:0 0 12px}#repeat .tools{margin:22px 0 0;justify-content:flex-end}
+#repeat-action{margin-top:12px}#history-view .status{flex-wrap:wrap}

@@ -29,10 +29,30 @@ async function lookup(fingerprint){
   });
  }catch{storageWarning()}
 }
-export async function checkUpload(file,type){
+export async function checkUpload(file,type,active=[]){
  const bytes=await file.arrayBuffer();
  const hash=await crypto.subtle.digest('SHA-256',bytes);
  const fingerprint=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+ if(type==='Shipment PDF'){
+  await loadHistory();
+  const pdfs=entries.filter(e=>e.type===type);
+  const sameName=e=>e.name.toLowerCase()===file.name.toLowerCase();
+  const identical=e=>e.fingerprint===fingerprint;
+  const current=active.find(identical)||active.find(sameName);
+  const previous=current||pdfs.find(identical)||pdfs.find(sameName);
+  if(!previous)return {name:file.name,type,fingerprint,action:'New PDF'};
+  const dialog=byId('repeat');
+  byId('repeat-title').textContent=identical(previous)?'PDF previously uploaded':'Same filename, different contents';
+  byId('prior-file').textContent=file.name+' — previous upload: '+previous.name+' · '+new Date(previous.time).toLocaleString()+' · '+previous.status;
+  byId('repeat-action').textContent=current?'Replacing updates the results for this file in the current review after successful processing. Both uploads stay in history.':'This PDF has a history entry. Process it again to include it in this review.';
+  byId('replace-file').textContent=current?'Replace previous':'Process again';
+  dialog.returnValue='skip';
+  const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+  dialog.showModal();
+  await closed;
+  if(dialog.returnValue!=='replace')return null;
+  return {name:file.name,type,fingerprint,action:current?'Replacement':'Processed again',previousBatch:current?.batch};
+ }
  const prior=await lookup(fingerprint);
  if(prior){
   const message=[file.name+' has been uploaded before.','Previous filename: '+prior.name,
@@ -42,7 +62,8 @@ export async function checkUpload(file,type){
  return {name:file.name,type,fingerprint};
 }
 export async function recordUpload(entry,status,pages){
- const record={...entry,time:Date.now(),status,pages};
+ const {previousBatch,...metadata}=entry;
+ const record={...metadata,time:Date.now(),status,pages};
  try{
   const db=await openDatabase();
   await new Promise((resolve,reject)=>{
@@ -52,19 +73,20 @@ export async function recordUpload(entry,status,pages){
    tx.objectStore('uploads').add(record);
   });
  }catch{fallback.unshift(record);storageWarning()}
- if(!byId('history-view').hidden)await loadHistory();
+ await loadHistory();
 }
 let entries=[],page=0;
 const pageSize=50;
 function showHistory(){
  const query=byId('history-search').value.trim().toLowerCase();
- const results=entries.filter(entry=>entry.name.toLowerCase().includes(query));
+ const kind=byId('history-kind').value;
+ const results=entries.filter(entry=>(!kind||entry.type===kind)&&entry.name.toLowerCase().includes(query));
  const start=page*pageSize;
  const body=byId('history-rows');
  body.replaceChildren();
  for(const entry of results.slice(start,start+pageSize)){
   const row=body.insertRow();
-  for(const value of [entry.name,entry.type,new Date(entry.time).toLocaleString(),entry.pages??'—',entry.status]){
+  for(const value of [entry.name,entry.type,new Date(entry.time).toLocaleString(),entry.pages??'—',entry.action?entry.action+' · '+entry.status:entry.status]){
    row.insertCell().textContent=value;
   }
  }
@@ -85,8 +107,12 @@ export async function loadHistory(){
   });
  }catch{storageWarning()}
  entries=[...fallback,...saved.reverse()];
+ byId('pdf-history').textContent='PDF history ('+entries.filter(e=>e.type==='Shipment PDF').length+')';
  showHistory();
 }
 byId('history-search').oninput=()=>{page=0;showHistory()};
 byId('history-prev').onclick=()=>{page--;showHistory()};
 byId('history-next').onclick=()=>{page++;showHistory()};
+
+byId('history-kind').onchange=()=>{page=0;showHistory()};
+loadHistory();

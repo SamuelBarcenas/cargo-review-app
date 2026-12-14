@@ -5,7 +5,7 @@ import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
 const $=id=>document.getElementById(id),el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
-let rows=[],pages=[],tab='findings',busy=false,example=false;
+let activePdfs=[],rows=[],pages=[],tab='findings',busy=false,example=false;
 let ogl=null,oglBusy=false,oglMessage='';
 function review(){
  const report=evaluate(rows,pages);
@@ -120,9 +120,16 @@ function render(){
  }
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();if(tab==='history')loadHistory()});
+$('pdf-history').onclick=()=>{
+ $('history-kind').value='Shipment PDF';
+ $('history-search').value='';
+ $('history-kind').dispatchEvent(new Event('change'));
+ document.querySelector('[data-tab="history"]').click();
+ $('history-view').scrollIntoView({block:'start'});
+};
 $('demo').onclick=()=>{
  if((rows.length||pages.length)&&!example&&!confirm('Replace this review with example data?'))return;
- $('shipment-names').replaceChildren();rows=[];pages=[];example=true;$('analysis-progress').hidden=true;
+ activePdfs=[];$('shipment-names').replaceChildren();rows=[];pages=[];example=true;$('analysis-progress').hidden=true;
  const batch=Symbol();
  pages.push({kind:'invoice',batch,source:'Example invoice',invoice:{order:'1381000',number:'000123456789012345',address:'Example Warehouse, 10 Harbor Road'}});
  for(const delivery of ['1000001','1000002','1000003']){
@@ -142,24 +149,41 @@ async function ingest(files){
    const label='File '+(index+1)+' of '+files.length+' · '+file.name;
    $('status').textContent='Opening '+label;bar.removeAttribute('value');count.textContent='Counting pages…';
    if(!/\.pdf$/i.test(file.name)){errors++;pages.push({source:file.name,issue:'Unsupported file. Choose a PDF.'});continue}
-   const entry=await checkUpload(file,'Shipment PDF');
+   const entry=await checkUpload(file,'Shipment PDF',activePdfs);
    if(!entry){skipped++;continue}
    if(example){example=false;rows=[];pages=[]}
-   $('shipment-names').append(el('div',file.name));
+   const badge=el('div',file.name+' · '+entry.action+' · Processing');
+   $('shipment-names').append(badge);
+   const pendingPages=[],pendingRows=[];
    const before=processed,priorErrors=errors;
    const batch=Symbol();
    try{
     worker??=await scanner();
     await scan(file,worker,(pg,lines)=>{
-    if(pg.kind!=='packing')pages.push({...pg,batch});rows.push(...lines.map(row=>({...row,batch})));processed++;bar.value++;
+    if(pg.kind!=='packing')pendingPages.push({...pg,batch});pendingRows.push(...lines.map(row=>({...row,batch})));processed++;bar.value++;
     if(pg.issue?.startsWith('OCR failed.'))errors++;
     count.textContent=bar.value+' of '+bar.max+' pages processed';render();
    },(page,total)=>{
     bar.max=total;bar.value=page-1;count.textContent=(page-1)+' of '+total+' pages processed';
     $('status').textContent=label+' · Analyzing page '+page+' of '+total;
-   })}catch(e){errors++;pages.push({source:file.name,issue:'Could not finish reading this PDF. '+e.message})}
+   })}catch(e){errors++;pendingPages.push({batch,source:file.name,issue:'Could not finish reading this PDF. '+e.message})}
    const pageCount=processed-before;
    const outcome=errors===priorErrors?'Completed':pageCount?'Partial':'Failed';
+   const old=entry.previousBatch;
+   if(old&&outcome!=='Completed'){
+    badge.textContent=file.name+' · Replacement failed. Previous results retained.';
+   }else{
+    if(old){
+     pages=pages.filter(p=>p.batch!==old);
+     rows=rows.filter(r=>r.batch!==old);
+     activePdfs.find(e=>e.batch===old).badge.remove();
+     activePdfs=activePdfs.filter(e=>e.batch!==old);
+    }
+    pages.push(...pendingPages);
+    rows.push(...pendingRows);
+    badge.textContent=file.name+' · '+entry.action+' · '+outcome;
+    activePdfs.push({name:file.name,fingerprint:entry.fingerprint,batch,badge,time:Date.now(),status:outcome});
+   }
    await recordUpload(entry,outcome,pageCount);
   }
   if(skipped===files.length){
