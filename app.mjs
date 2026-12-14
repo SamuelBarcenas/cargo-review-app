@@ -9,9 +9,9 @@ let ogl=null,oglBusy=false,oglMessage='';
 function review(){
  const report=evaluate(rows,pages);
  for(const [delivery,number] of deliveryLinks(rows,pages)){
-  if(!number)report.findings.push({level:'Review',title:'Invoice link needs review',reference:delivery,detail:matchDelivery(rows.filter(r=>r.delivery===delivery),pages).reason,source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
+  if(!number)report.findings.push({level:'Review',title:ogl?.counts.has(delivery)?'OGL matched · review invoice':'Invoice link needs review',reference:delivery,detail:matchDelivery(rows.filter(r=>r.delivery===delivery),pages).reason,source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
  }
- if(ogl)report.findings.push(...matchOgl(ogl,deliveryLinks(rows,pages)).findings);
+ if(ogl)report.findings.push(...matchOgl(ogl,rows).findings);
  return report;
 }
 $('ogl-file').onchange=async e=>{
@@ -26,9 +26,10 @@ $('ogl-file').onchange=async e=>{
 $('ogl-download').onclick=async()=>{
  oglBusy=true;oglMessage='Preparing matched workbook…';render();
  try{
+  const match=matchOgl(ogl,rows);
   const links=deliveryLinks(rows,pages);
   const addresses=invoiceAddresses();
-  await downloadOgl(ogl,matchOgl(ogl,links),unmatchedRecords(rows,pages,links,ogl,addresses),addresses);
+  await downloadOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses);
   oglMessage='';
  }
  catch(error){oglMessage='Download failed. '+error.message}
@@ -45,13 +46,22 @@ function invoiceFor(row){
  return matchDelivery(row.delivery?rows.filter(r=>r.delivery===row.delivery):[row],pages).number;
 }
 function combinedSheets(){
- return [itemReport(rows,pages,invoiceAddresses())];
+ const sheet=itemReport(rows,pages,invoiceAddresses());
+ if(ogl){
+  const [header,...items]=sheet[1];
+  header.push('OGL column I');
+  for(const row of items){
+   const delivery=row[2];
+   row.push(delivery?(ogl.counts.has(delivery)?'Matched':'Missing from OGL'):'');
+  }
+ }
+ return [sheet];
 }
 function table(headers){const t=el('table'),tr=t.createTHead().insertRow();headers.forEach(h=>tr.append(el('th',h)));$('panel').append(t);return t.createTBody()}
 function button(label,fn){const b=el('button',label);b.onclick=fn;return b}
 function render(){
- const match=ogl?matchOgl(ogl,deliveryLinks(rows,pages)):null;
- $('ogl-status').textContent=oglMessage||(ogl?match.matches.size+' of '+match.total+' linked deliveries found in OGL · '+match.matchedRows+' OGL rows matched.':'');
+ const match=ogl?matchOgl(ogl,rows):null;
+ $('ogl-status').textContent=oglMessage||(ogl?match.matches.size+' of '+match.total+' delivery numbers found in OGL column I · '+match.matchedRows+' OGL rows matched.':'');
  $('ogl-file').disabled=oglBusy;
  $('ogl-download').disabled=busy||oglBusy||!ogl||(!rows.length&&!pages.some(p=>p.invoice));
  const report=review();$('panel').replaceChildren();
@@ -132,7 +142,7 @@ async function ingest(files){
   }
   tab='findings';
   $('status').textContent=errors?'Analysis finished with errors. Check Source pages.':'Analysis complete. Results are ready.';
-  if(rows.some(row=>row.delivery&&!invoiceFor(row)))$('status').textContent+=' Assign unlinked deliveries under Extracted rows before exporting.';
+  if(rows.some(row=>row.delivery&&!invoiceFor(row)))$('status').textContent+=' Review invoice assignments under Extracted rows.';
   bar.hidden=Boolean(errors);bar.style.display=errors?'none':'block';
   count.textContent=processed+' '+(processed===1?'page':'pages')+' processed across this upload.';
  }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{if(worker)await worker.terminate();busy=false;$('files').disabled=$('demo').disabled=false;$('files').value='';render()}

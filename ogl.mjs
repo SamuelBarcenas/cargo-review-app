@@ -8,7 +8,7 @@ function readKey(row,strings){
  const value=body.match(/<v>([^<]*)<\/v>/)?.[1]||'';
  if(/\bt="s"/.test(attributes))return (strings[Number(value)]||'').trim();
  if(/\bt="inlineStr"/.test(attributes))return xml('<cell>'+body+'</cell>').documentElement.textContent.trim();
- return value.trim();
+ return value.trim().replace(/^(\d+)\.0+$/, '$1');
 }
 export async function openOgl(file){
  const zip=await JSZip.loadAsync(await file.arrayBuffer());
@@ -28,15 +28,15 @@ export async function openOgl(file){
  }
  throw Error('Column I of the first data row must be headed Dely no. Choose the OGL .xlsx export.');
 }
-export function matchOgl(book,links){
- const deliveries=new Map([...links].filter(([,invoice])=>invoice));
+export function matchOgl(book,rows){
+ const deliveries=new Set(rows.map(row=>row.delivery).filter(Boolean));
  const findings=[];
  let matchedRows=0;
- const matches=new Map();
- for(const [key,invoice] of deliveries){
+ const matches=new Set();
+ for(const key of deliveries){
   const count=book.counts.get(key)||0;
-  if(count){matches.set(key,invoice);matchedRows+=count}
-  if(!count)findings.push({level:'Review',reference:key,source:book.file.name,title:'Delivery missing from OGL',detail:'No item row has this linked delivery number in column I.'});
+  if(count){matches.add(key);matchedRows+=count}
+  if(!count)findings.push({level:'Review',reference:key,source:book.file.name,title:'Delivery missing from OGL',detail:'No item row has this delivery number in column I.'});
  }
  return {matches,matchedRows,findings,total:deliveries.size};
 }
@@ -44,15 +44,16 @@ function textCell(address,text){
  const safe=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
  return '<c r="'+address+'" t="inlineStr"><is><t>'+safe+'</t></is></c>';
 }
-export async function downloadOgl(book,{matches},unmatched,addresses){
+export async function downloadOgl(book,{matches},links,unmatched,addresses){
  const zip=await JSZip.loadAsync(await book.file.arrayBuffer());
  let header=true;
  const result=book.sheet.replace(rowPattern,row=>{
   const key=readKey(row,book.strings);
   if(!header&&!matches.has(key))return row;
   const index=row.match(/\br="(\d+)"/)[1];
+  const invoice=links.get(key);
   const added=header?textCell('W'+index,'Invoice No.')+textCell('X'+index,'Delivery number')+textCell('Y'+index,'Consignee (Name and Postal Address)'):
-    (matches.get(key)?textCell('W'+index,matches.get(key)):'')+textCell('X'+index,key)+textCell('Y'+index,addresses.get(matches.get(key))||'');
+    (invoice?textCell('W'+index,invoice):'')+textCell('X'+index,key)+textCell('Y'+index,addresses.get(invoice)||'');
   header=false;
   return row.replace(/ spans="[^"]*"/,'').replace('</row>',added+'</row>');
  }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)[A-Z]+(\d+")/,'$1Y$2');

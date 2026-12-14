@@ -128,7 +128,7 @@ export function itemReport(rows,pages,addresses){
  }
  return ['Invoices and deliveries',data];
 }
-export function unmatchedRecords(rows,pages,links,book,addresses){
+export function unmatchedRecords(rows,pages,links,matches,addresses){
  const records=[],linkedInvoices=new Set([...links.values()].filter(Boolean));
  const invoicePages=pages.filter(p=>p.invoice);
  for(const page of invoicePages){
@@ -140,9 +140,9 @@ export function unmatchedRecords(rows,pages,links,book,addresses){
  }
  for(const row of rows){
   const number=links.get(row.delivery);
-  if(number&&book.counts.has(row.delivery))continue;
+  if(matches.has(row.delivery))continue;
   records.push([number,addresses.get(number),row.delivery,row.order,row.customerOrder,row.source,
-   !row.delivery?'Delivery number unreadable':number?'Delivery missing from OGL':'No confirmed invoice for delivery']);
+   !row.delivery?'Delivery number unreadable':'Delivery missing from OGL column I']);
  }
  return records;
 }
