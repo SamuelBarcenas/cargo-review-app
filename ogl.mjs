@@ -12,7 +12,8 @@ function readKey(row,strings,pattern=deliveryCell){
 }
 const fields=['C','F','U','V'].map(column=>new RegExp(deliveryCell.source.replace('I',column)));
 export async function openOgl(file){
- const zip=await JSZip.loadAsync(await file.arrayBuffer());
+ const bytes=await file.arrayBuffer();
+ const zip=await JSZip.loadAsync(bytes);
  const shared=zip.file('xl/sharedStrings.xml');
  const strings=shared?Array.from(xml(await shared.async('string')).getElementsByTagName('si'),si=>si.textContent):[];
  for(const entry of zip.file(/^xl\/worksheets\/[^/]+\.xml$/)){
@@ -32,7 +33,7 @@ export async function openOgl(file){
     details.get(key).push({id,order:order.replace(/^0+(?=\d)/,''),origin,code});
    }
   }
-  return {file,entry:entry.name,sheet,strings,counts,details};
+  return {file,bytes,entry:entry.name,sheet,strings,counts,details};
  }
  throw Error('Column I of the first data row must be headed Dely no. Choose the OGL .xlsx export.');
 }
@@ -52,8 +53,8 @@ function textCell(address,text){
  const safe=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
  return '<c r="'+address+'" t="inlineStr"><is><t>'+safe+'</t></is></c>';
 }
-export async function downloadOgl(book,{matches},links,unmatched,addresses,reasons){
- const zip=await JSZip.loadAsync(await book.file.arrayBuffer());
+export async function buildOgl(book,{matches},links,unmatched,addresses,reasons){
+ const zip=await JSZip.loadAsync(book.bytes);
  let header=true;
  const result=book.sheet.replace(rowPattern,row=>{
   const key=readKey(row,book.strings);
@@ -67,10 +68,10 @@ export async function downloadOgl(book,{matches},links,unmatched,addresses,reaso
  }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)[A-Z]+(\d+")/,'$1Z$2');
  zip.file(book.entry,result);
  await addUnmatchedSheet(zip,unmatched);
- const url=URL.createObjectURL(await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:1}}));
- const link=document.createElement('a');
- link.href=url;link.download=book.file.name.replace(/\.xlsx$/i,'')+' - matched.xlsx';link.click();
- setTimeout(()=>URL.revokeObjectURL(url),30000);
+ return zip.generateAsync({
+  type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  compression:'DEFLATE',compressionOptions:{level:1}
+ });
 }
 async function addUnmatchedSheet(zip,records){
  const workbookPath='xl/workbook.xml',relsPath='xl/_rels/workbook.xml.rels',typesPath='[Content_Types].xml';

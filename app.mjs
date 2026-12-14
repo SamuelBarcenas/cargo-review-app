@@ -1,12 +1,23 @@
 import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=653c01a';
 import {deliveryGroups,matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs?v=invoice-2';
-import {openOgl,matchOgl,downloadOgl} from './ogl.mjs?v=invoice-2';
+import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=ogl-save-3';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
 const $=id=>document.getElementById(id),el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 let activePdfs=[],rows=[],pages=[],tab='findings',busy=false,example=false;
 let ogl=null,oglBusy=false,oglMessage='';
+let revision=0;
+function invalidateWorkbook(){
+ revision++;
+ const link=$('ogl-save');
+ if(link.hasAttribute('href')){
+  const previous=link.href;
+  link.removeAttribute('href');
+  setTimeout(()=>URL.revokeObjectURL(previous),30000);
+ }
+ $('ogl-ready').hidden=true;
+}
 function review(){
  const report=evaluate(rows,pages);
  for(const [delivery,number] of deliveryLinks(rows,pages,ogl)){
@@ -23,17 +34,23 @@ $('ogl-file').onchange=async e=>{
  try{
   entry=await checkUpload(file,'OGL Excel');
   if(!entry)return;
+  oglMessage='Reading workbook…';render();
+  const loaded=await openOgl(file);
+  invalidateWorkbook();
+  ogl=loaded;
   $('ogl-name').textContent=file.name;
-  ogl=null;oglMessage='Reading workbook…';render();
-  ogl=await openOgl(file);oglMessage='';
+  oglMessage='';
   await recordUpload(entry,'Completed');
  }catch(error){
-  oglMessage='Could not load workbook. '+error.message;
+  oglMessage='Could not load '+file.name+'. '+error.message+(ogl?' Still using '+ogl.file.name+'.':'');
   if(entry)await recordUpload(entry,'Failed');
  }
  finally{oglBusy=false;e.target.value='';render()}
 };
 $('ogl-download').onclick=async()=>{
+ if(busy||oglBusy||!ogl)return;
+ if(!$('ogl-ready').hidden){$('ogl-save').click();return}
+ const started=revision;
  oglBusy=true;oglMessage='Preparing matched workbook…';render();
  try{
   const match=matchOgl(ogl,rows);
@@ -41,8 +58,17 @@ $('ogl-download').onclick=async()=>{
   const addresses=invoiceAddresses();
   const reasons=new Map();
   for(const [key,notes] of deliveryGroups(rows))reasons.set(key,matchDelivery(notes,pages,ogl).reason);
-  await downloadOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,reasons);
+  const blob=await buildOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,reasons);
+  if(started!==revision){
+   oglMessage='The review changed. Select Download matched OGL to generate the updated file.';
+   return;
+  }
+  const link=$('ogl-save');
+  link.href=URL.createObjectURL(blob);
+  link.download=ogl.file.name.replace(/\.xlsx$/i,'')+' - matched.xlsx';
+  $('ogl-ready').hidden=false;
   oglMessage='';
+  link.click();
  }
  catch(error){oglMessage='Download failed. '+error.message}
  finally{oglBusy=false;render()}
@@ -75,7 +101,12 @@ function render(){
  const match=ogl?matchOgl(ogl,rows):null;
  $('ogl-status').textContent=oglMessage||(ogl?match.matches.size+' of '+match.total+' delivery numbers found in OGL column I · '+match.matchedRows+' OGL rows matched.':'');
  $('ogl-file').disabled=oglBusy;
- $('ogl-download').disabled=busy||oglBusy||!ogl||(!rows.length&&!pages.some(p=>p.invoice));
+ const hasRecords=rows.length||pages.some(p=>p.invoice);
+ $('ogl-download').disabled=busy||oglBusy||!ogl||!hasRecords;
+ if(!oglMessage&&!busy&&!oglBusy){
+  if(ogl&&!hasRecords)$('ogl-status').textContent='Upload a shipment PDF with readable invoices or delivery notes to enable the download.';
+  if(!ogl&&hasRecords)$('ogl-status').textContent='Upload the original OGL Excel workbook to enable the download.';
+ }
  const report=review();$('panel').replaceChildren();
  $('pairs').textContent=invoiceSheet(pages)[1].length-1;$('exact').textContent=noteSheet()[1].length-1;$('review').textContent=report.findings.filter(f=>f.level==='Review').length;
  $('export').disabled=busy||(!rows.length&&!pages.length);
@@ -91,7 +122,7 @@ function render(){
   const body=table(['Result','Document','Finding','Evidence','Source pages']);
   report.findings.sort((a,b)=>(a.level!=='Review')-(b.level!=='Review')).forEach(f=>{const r=body.insertRow(),badge=el('span',f.level);badge.className='tag '+(f.level==='Review'?'warn':'');r.insertCell().append(badge);[f.reference||'—',f.title,f.detail,f.source].forEach(v=>r.insertCell().textContent=v)});
  }else if(tab==='records'){
-  $('panel').append(button('Add delivery note',()=>{rows.push({source:'Manual entry',delivery:''});render()}));
+  $('panel').append(button('Add delivery note',()=>{invalidateWorkbook();rows.push({source:'Manual entry',delivery:''});render()}));
   const numbers=invoiceSheet(pages)[1].slice(1).map(([number])=>number).filter(Boolean);
   if(rows.some(r=>r.delivery&&!invoiceFor(r)))$('panel').append(el('p','Select an invoice for each unassigned delivery to include it in an invoice group.'));
   const body=table(['Delivery number','Invoice No.','Order number','Customer order number','Source page','']);
@@ -99,7 +130,7 @@ function render(){
    const tr=body.insertRow(),input=el('input');
    input.value=row.delivery;
    input.setAttribute('aria-label','Delivery number, row '+(index+1));
-   input.onchange=()=>{row.delivery=input.value.trim();delete row.invoiceNumber;render()};
+   input.onchange=()=>{invalidateWorkbook();row.delivery=input.value.trim();delete row.invoiceNumber;render()};
    tr.insertCell().append(input);
    const select=el('select');
    select.append(new Option('Unassigned',''));
@@ -107,6 +138,7 @@ function render(){
    select.value=invoiceFor(row);
    select.setAttribute('aria-label','Invoice for delivery row '+(index+1));
    select.onchange=()=>{
+    invalidateWorkbook();
     for(const other of rows)if(other===row||(row.delivery&&other.delivery===row.delivery))other.invoiceNumber=select.value;
     render();
    };
@@ -114,7 +146,7 @@ function render(){
    tr.insertCell().textContent=row.order||'';
    tr.insertCell().textContent=row.customerOrder||'';
    tr.insertCell().textContent=row.source;
-   tr.insertCell().append(button('Remove',()=>{rows.splice(index,1);render()}));
+   tr.insertCell().append(button('Remove',()=>{invalidateWorkbook();rows.splice(index,1);render()}));
   });
  }else{
   if(!pages.length)$('panel').append(el('p',example?'The example uses illustrative rows. Import PDFs to inspect scans.':'Imported pages appear here.'));
@@ -131,6 +163,7 @@ $('pdf-history').onclick=()=>{
 };
 $('demo').onclick=()=>{
  if((rows.length||pages.length)&&!example&&!confirm('Replace this review with example data?'))return;
+ invalidateWorkbook();
  activePdfs=[];$('shipment-names').replaceChildren();rows=[];pages=[];example=true;$('analysis-progress').hidden=true;
  const batch=Symbol();
  pages.push({kind:'invoice',batch,source:'Example invoice',invoice:{order:'1381000',number:'000123456789012345',address:'Example Warehouse, 10 Harbor Road'}});
@@ -153,6 +186,7 @@ async function ingest(files){
    if(!/\.pdf$/i.test(file.name)){errors++;pages.push({source:file.name,issue:'Unsupported file. Choose a PDF.'});continue}
    const entry=await checkUpload(file,'Shipment PDF',activePdfs);
    if(!entry){skipped++;continue}
+   invalidateWorkbook();
    if(example){example=false;rows=[];pages=[]}
    const badge=el('div',file.name+' · '+entry.action+' · Processing');
    $('shipment-names').append(badge);
@@ -198,7 +232,13 @@ async function ingest(files){
   if(rows.some(row=>row.delivery&&!invoiceFor(row)))$('status').textContent+=' Review invoice assignments under Extracted rows.';
   bar.hidden=Boolean(errors);bar.style.display=errors?'none':'block';
   count.textContent=processed+' '+(processed===1?'page':'pages')+' processed across this upload.'+(skipped?' Duplicates skipped: '+skipped:'');
- }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{if(worker)await worker.terminate();busy=false;$('files').disabled=$('demo').disabled=false;$('files').value='';render()}
+ }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{
+  busy=false;
+  $('files').disabled=$('demo').disabled=false;
+  $('files').value='';
+  render();
+  try{await worker?.terminate()}catch(error){console.warn('OCR cleanup failed',error)}
+ }
 }
 $('files').onchange=e=>ingest([...e.target.files]);
 $('drop').ondragover=e=>e.preventDefault();
