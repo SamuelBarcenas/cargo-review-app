@@ -74,7 +74,7 @@ function showHistory(){
  byId('history-prev').disabled=page===0;
  byId('history-next').disabled=start+pageSize>=results.length;
 }
-async function loadHistory(){
+export async function loadHistory(){
  let saved=[];
  try{
   const db=await openDatabase();
@@ -87,14 +87,6 @@ async function loadHistory(){
  entries=[...fallback,...saved.reverse()];
  showHistory();
 }
-function switchView(){
- const history=location.hash==='#history';
- byId('workspace').hidden=history;
- byId('history-view').hidden=!history;
- if(history){page=0;loadHistory()}
-}
 byId('history-search').oninput=()=>{page=0;showHistory()};
 byId('history-prev').onclick=()=>{page--;showHistory()};
 byId('history-next').onclick=()=>{page++;showHistory()};
-window.addEventListener('hashchange',switchView);
-switchView();

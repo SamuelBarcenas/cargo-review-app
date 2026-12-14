@@ -1,4 +1,4 @@
-import {checkUpload,recordUpload} from './history.mjs';
+import {checkUpload,recordUpload,loadHistory} from './history.mjs';
 import {matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs';
 import {openOgl,matchOgl,downloadOgl} from './ogl.mjs';
 import {evaluate} from './checks.mjs';
@@ -81,6 +81,9 @@ function render(){
  $('invoice-xlsx').disabled=busy||!pages.some(p=>p.kind==='invoice');
  $('notes-xlsx').disabled=busy||noteSheet()[1].length===1;
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+ $('panel').hidden=tab==='history';
+ $('history-view').hidden=tab!=='history';
+ if(tab==='history')return;
  if(tab==='findings'){
   if(!report.findings.length){const p=el('p',pages.length||rows.length?'No findings to review.':'Upload a PDF or load the example to see findings.');p.className='empty';$('panel').append(p);return}
   const body=table(['Result','Document','Finding','Evidence','Source pages']);
@@ -116,7 +119,7 @@ function render(){
   pages.forEach(pg=>{const d=el('details');d.append(el('summary',(({invoice:'Customs invoice',note:'Delivery note',packing:'Packing list'}[pg.kind]||'Unclassified')+' · ')+pg.source+(pg.issue?' · Review required':'')));if(pg.issue){d.append(el('p',pg.issue),button('Mark page reviewed',()=>{pg.issue='';render()}))}if(pg.image){const im=el('img');im.src=pg.image;im.alt=pg.source;d.append(im)}d.append(el('pre',pg.text||''));$('panel').append(d)});
  }
 }
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();if(tab==='history')loadHistory()});
 $('demo').onclick=()=>{
  if((rows.length||pages.length)&&!example&&!confirm('Replace this review with example data?'))return;
  $('shipment-names').replaceChildren();rows=[];pages=[];example=true;$('analysis-progress').hidden=true;
@@ -164,7 +167,7 @@ async function ingest(files){
    $('status').textContent='Duplicate upload skipped.';
    return;
   }
-  tab='findings';
+  if(tab!=='history')tab='findings';
   $('status').textContent=errors?'Analysis finished with errors. Check Source pages.':'Analysis complete. Results are ready.';
   if(rows.some(row=>row.delivery&&!invoiceFor(row)))$('status').textContent+=' Review invoice assignments under Extracted rows.';
   bar.hidden=Boolean(errors);bar.style.display=errors?'none':'block';
