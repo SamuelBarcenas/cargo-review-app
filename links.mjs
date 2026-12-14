@@ -53,7 +53,24 @@ function sameItem(a,b){
  if(a.code&&a.code===b.code&&a.origin&&a.origin===b.origin)return 'CN/HS code and origin';
  return '';
 }
-export function matchDelivery(notes,pages){
+export function matchDelivery(notes,pages,book){
+ const pdf=matchEvidence(notes,pages);
+ const lines=book?.details?.get(notes[0]?.delivery);
+ if(!lines?.length||notes.some(r=>r.invoiceNumber!==undefined))return pdf;
+ const orders=new Set(lines.map(line=>line.order).filter(Boolean));
+ const order=orders.size===1?[...orders][0]:'';
+ const conflict=notes.some(n=>n.order&&order&&n.order!==order);
+ const evidence=matchEvidence([{batch:notes[0].batch,items:lines,order:conflict?'':order}],pages);
+ if(pdf.number&&evidence.number&&pdf.number!==evidence.number){
+  return {number:'',reason:'PDF and OGL indicate different invoices. Review under Extracted rows.'};
+ }
+ if(pdf.number||!evidence.number)return pdf;
+ if(pdf.reason.includes('different invoices')||conflict||orders.size>1){
+  return {number:'',reason:'Conflicting order or invoice references. Review under Extracted rows.'};
+ }
+ return {number:evidence.number,reason:'OGL - '+evidence.reason};
+}
+function matchEvidence(notes,pages){
  const items=notes.flatMap(r=>r.items||[]);
  const manual=new Set(notes.filter(r=>r.invoiceNumber!==undefined).map(r=>r.invoiceNumber));
  if(manual.size)return manual.size===1&&[...manual][0]?{number:[...manual][0],reason:'Invoice selected in review'}:{number:'',reason:'Invoice selection is blank or inconsistent across delivery pages'};
@@ -100,14 +117,14 @@ export function deliveryGroups(rows){
  }
  return groups;
 }
-export function deliveryLinks(rows,pages){
- return new Map([...deliveryGroups(rows)].map(([key,notes])=>[key,matchDelivery(notes,pages).number]));
+export function deliveryLinks(rows,pages,book){
+ return new Map([...deliveryGroups(rows)].map(([key,notes])=>[key,matchDelivery(notes,pages,book).number]));
 }
-export function itemReport(rows,pages,addresses){
+export function itemReport(rows,pages,addresses,book){
  const data=[['Invoice No.','Consignee (Name and Postal Address)','Delivery number','Match or review reason','Delivery item','HS code','Origin','Invoice article','Delivery source page','Invoice source page']];
  const covered=new Set(),linked=new Set();
  for(const notes of [...deliveryGroups(rows).values(),...rows.filter(r=>!r.delivery).map(r=>[r])]){
-  const {number,reason}=notes[0].delivery?matchDelivery(notes,pages):{number:'',reason:'Delivery number unreadable'};
+  const {number,reason}=notes[0].delivery?matchDelivery(notes,pages,book):{number:'',reason:'Delivery number unreadable'};
   const invoices=pages.filter(p=>number&&p.invoice?.number===number);
   if(number)linked.add(number);
   for(const note of notes)for(const item of note.items?.length?note.items:[{}]){
@@ -146,3 +163,4 @@ export function unmatchedRecords(rows,pages,links,matches,addresses){
  }
  return records;
 }
+

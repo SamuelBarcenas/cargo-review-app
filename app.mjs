@@ -1,6 +1,6 @@
 import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=653c01a';
-import {matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs';
-import {openOgl,matchOgl,downloadOgl} from './ogl.mjs';
+import {deliveryGroups,matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs?v=invoice-2';
+import {openOgl,matchOgl,downloadOgl} from './ogl.mjs?v=invoice-2';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
@@ -9,8 +9,8 @@ let activePdfs=[],rows=[],pages=[],tab='findings',busy=false,example=false;
 let ogl=null,oglBusy=false,oglMessage='';
 function review(){
  const report=evaluate(rows,pages);
- for(const [delivery,number] of deliveryLinks(rows,pages)){
-  if(!number)report.findings.push({level:'Review',title:ogl?.counts.has(delivery)?'OGL matched · review invoice':'Invoice link needs review',reference:delivery,detail:matchDelivery(rows.filter(r=>r.delivery===delivery),pages).reason,source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
+ for(const [delivery,number] of deliveryLinks(rows,pages,ogl)){
+  if(!number)report.findings.push({level:'Review',title:ogl?.counts.has(delivery)?'OGL matched · review invoice':'Invoice link needs review',reference:delivery,detail:matchDelivery(rows.filter(r=>r.delivery===delivery),pages,ogl).reason,source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
  }
  if(ogl)report.findings.push(...matchOgl(ogl,rows).findings);
  return report;
@@ -37,9 +37,11 @@ $('ogl-download').onclick=async()=>{
  oglBusy=true;oglMessage='Preparing matched workbook…';render();
  try{
   const match=matchOgl(ogl,rows);
-  const links=deliveryLinks(rows,pages);
+  const links=deliveryLinks(rows,pages,ogl);
   const addresses=invoiceAddresses();
-  await downloadOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses);
+  const reasons=new Map();
+  for(const [key,notes] of deliveryGroups(rows))reasons.set(key,matchDelivery(notes,pages,ogl).reason);
+  await downloadOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,reasons);
   oglMessage='';
  }
  catch(error){oglMessage='Download failed. '+error.message}
@@ -50,13 +52,13 @@ function invoiceAddresses(){
 }
 function noteSheet(){
  const addresses=invoiceAddresses();
- return ['Delivery notes',[['Delivery number',...invoiceHeaders],...Array.from(deliveryLinks(rows,pages),([delivery,number])=>[delivery,number,addresses.get(number)||''])]];
+ return ['Delivery notes',[['Delivery number',...invoiceHeaders],...Array.from(deliveryLinks(rows,pages,ogl),([delivery,number])=>[delivery,number,addresses.get(number)||''])]];
 }
 function invoiceFor(row){
- return matchDelivery(row.delivery?rows.filter(r=>r.delivery===row.delivery):[row],pages).number;
+ return matchDelivery(row.delivery?rows.filter(r=>r.delivery===row.delivery):[row],pages,ogl).number;
 }
 function combinedSheets(){
- const sheet=itemReport(rows,pages,invoiceAddresses());
+ const sheet=itemReport(rows,pages,invoiceAddresses(),ogl);
  if(ogl){
   const [header,...items]=sheet[1];
   header.push('OGL column I');
