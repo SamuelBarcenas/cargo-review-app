@@ -1,6 +1,14 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Custom invoice · Document workspace</title><link rel="stylesheet" href="style.css"></head><body>
-<header><b class="brand"><span class="logo">▤</span> Custom invoice</b><span>Document workspace</span></header>
-<main><div class="intro"><div><small>SHIPMENT OPERATIONS</small><h1>Custom invoice</h1><p>Match delivery numbers to OGL and review customs invoice links.</p></div><button id="export" disabled>Export findings summary</button></div>
+<header><b class="brand"><span class="logo">▤</span> Custom invoice</b><div class="views"><a href="#workspace">Workspace</a><a href="#history">History</a></div></header>
+<div id="history-warning" role="alert"></div>
+<main id="history-view" hidden>
+ <h1>File history</h1>
+ <p>Uploads from this browser profile only. Clearing site data removes this history.</p>
+ <div class="status"><input type="search" id="history-search" placeholder="Search filenames" aria-label="Search filenames"></div>
+ <div class="scroll"><table><thead><tr><th>Filename</th><th>Type</th><th>Processed</th><th>Pages</th><th>Result</th></tr></thead><tbody id="history-rows"></tbody></table></div>
+ <div class="status"><span id="history-count" role="status"></span><div><button id="history-prev">Previous</button> <button id="history-next">Next</button></div></div>
+</main>
+<main id="workspace"><div class="intro"><div><small>SHIPMENT OPERATIONS</small><h1>Custom invoice</h1><p>Match delivery numbers to OGL and review customs invoice links.</p></div><button id="export" disabled>Export findings summary</button></div>
 <section class="upload" id="drop"><div class="fileicon">▤</div><div><h2>Custom invoice, Delivery notes</h2><p>Drop one combined PDF. Pages are read on this device and packing lists are skipped.</p><div class="filenames" id="shipment-names" aria-live="polite"></div></div><label class="primary">Upload shipment PDF<input id="files" type="file" accept="application/pdf,.pdf" multiple></label></section>
 <div class="tools"><button id="combined-xlsx" disabled>Download combined Excel</button><button id="invoice-xlsx" disabled>Download invoice Excel</button><button id="notes-xlsx" disabled>Download delivery notes Excel</button></div>
 <section class="upload"><div class="fileicon">▤</div><div><h2>OGL delivery matching</h2><p>Every delivery number is checked against column I (Dely no), including deliveries awaiting an invoice.</p><div class="filenames" id="ogl-name" aria-live="polite"></div><span id="ogl-status" role="status"></span></div><label class="primary">Upload OGL Excel<input id="ogl-file" type="file" accept=".xlsx"></label><button id="ogl-download" disabled>Download matched OGL</button></section>

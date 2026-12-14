@@ -1,3 +1,4 @@
+import {checkUpload,recordUpload} from './history.mjs';
 import {matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs';
 import {openOgl,matchOgl,downloadOgl} from './ogl.mjs';
 import {evaluate} from './checks.mjs';
@@ -17,10 +18,19 @@ function review(){
 $('ogl-file').onchange=async e=>{
  const file=e.target.files[0];
  if(!file)return;
- $('ogl-name').textContent=file.name;
- ogl=null;oglBusy=true;oglMessage='Reading workbook…';render();
- try{ogl=await openOgl(file);oglMessage=''}
- catch(error){oglMessage='Could not load workbook. '+error.message}
+ oglBusy=true;render();
+ let entry;
+ try{
+  entry=await checkUpload(file,'OGL Excel');
+  if(!entry)return;
+  $('ogl-name').textContent=file.name;
+  ogl=null;oglMessage='Reading workbook…';render();
+  ogl=await openOgl(file);oglMessage='';
+  await recordUpload(entry,'Completed');
+ }catch(error){
+  oglMessage='Could not load workbook. '+error.message;
+  if(entry)await recordUpload(entry,'Failed');
+ }
  finally{oglBusy=false;e.target.value='';render()}
 };
 $('ogl-download').onclick=async()=>{
@@ -119,19 +129,25 @@ tab='findings';$('status').textContent='Illustrative example · 3 deliveries';re
 };
 async function ingest(files){
  if(busy||!files.length)return;busy=true;$('files').disabled=$('demo').disabled=true;
- for(const file of files)$('shipment-names').append(el('div',file.name));
- if(example){example=false;rows=[];pages=[]}render();let worker;
+ let worker;
  const bar=$('page-progress'),box=$('analysis-progress'),count=$('page-count');
- let processed=0,errors=0;
+ let processed=0,errors=0,skipped=0;
  box.hidden=false;bar.hidden=false;bar.style.display='block';bar.removeAttribute('value');count.textContent='Preparing PDF analysis…';$('status').textContent='Starting OCR…';
  try{
-  const {scan,scanner}=await import('./scan.mjs');$('status').textContent='Starting OCR…';worker=await scanner();
+  const {scan,scanner}=await import('./scan.mjs');
   for(const [index,file] of files.entries()){
    const label='File '+(index+1)+' of '+files.length+' · '+file.name;
    $('status').textContent='Opening '+label;bar.removeAttribute('value');count.textContent='Counting pages…';
    if(!/\.pdf$/i.test(file.name)){errors++;pages.push({source:file.name,issue:'Unsupported file. Choose a PDF.'});continue}
+   const entry=await checkUpload(file,'Shipment PDF');
+   if(!entry){skipped++;continue}
+   if(example){example=false;rows=[];pages=[]}
+   $('shipment-names').append(el('div',file.name));
+   const before=processed,priorErrors=errors;
    const batch=Symbol();
-   try{await scan(file,worker,(pg,lines)=>{
+   try{
+    worker??=await scanner();
+    await scan(file,worker,(pg,lines)=>{
     if(pg.kind!=='packing')pages.push({...pg,batch});rows.push(...lines.map(row=>({...row,batch})));processed++;bar.value++;
     if(pg.issue?.startsWith('OCR failed.'))errors++;
     count.textContent=bar.value+' of '+bar.max+' pages processed';render();
@@ -139,12 +155,20 @@ async function ingest(files){
     bar.max=total;bar.value=page-1;count.textContent=(page-1)+' of '+total+' pages processed';
     $('status').textContent=label+' · Analyzing page '+page+' of '+total;
    })}catch(e){errors++;pages.push({source:file.name,issue:'Could not finish reading this PDF. '+e.message})}
+   const pageCount=processed-before;
+   const outcome=errors===priorErrors?'Completed':pageCount?'Partial':'Failed';
+   await recordUpload(entry,outcome,pageCount);
+  }
+  if(skipped===files.length){
+   box.hidden=true;
+   $('status').textContent='Duplicate upload skipped.';
+   return;
   }
   tab='findings';
   $('status').textContent=errors?'Analysis finished with errors. Check Source pages.':'Analysis complete. Results are ready.';
   if(rows.some(row=>row.delivery&&!invoiceFor(row)))$('status').textContent+=' Review invoice assignments under Extracted rows.';
   bar.hidden=Boolean(errors);bar.style.display=errors?'none':'block';
-  count.textContent=processed+' '+(processed===1?'page':'pages')+' processed across this upload.';
+  count.textContent=processed+' '+(processed===1?'page':'pages')+' processed across this upload.'+(skipped?' Duplicates skipped: '+skipped:'');
  }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{if(worker)await worker.terminate();busy=false;$('files').disabled=$('demo').disabled=false;$('files').value='';render()}
 }
 $('files').onchange=e=>ingest([...e.target.files]);
