@@ -149,13 +149,47 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,reasons)
  }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)([A-Z]+)(\d+")/,(_,start,col,finish)=>
   start+columnName(Math.max(columnNumber(col),book.end))+finish);
  zip.file(book.entry,result);
- await addUnmatchedSheet(zip,unmatched,book.strings,matches,links);
+ await addUnmatchedSheet(zip,unmatched,book.strings,book.counts,links);
  return zip.generateAsync({
   type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   compression:'DEFLATE',compressionOptions:{level:1}
  });
 }
-async function addUnmatchedSheet(zip,records,strings,matches,links){
+function mergeFindings(previous,current,counts,links){
+ const resolvedInvoices=new Set([...links.values()].filter(Boolean));
+ const unique=new Map();
+ function add(record){
+  const data=record.map(value=>String(value??'').trim());
+  const [invoice,,delivery,,,source,reason]=data;
+  if(!data.some(Boolean))return;
+  // A delivery can span many PDF pages and repeated exports.
+  const key=delivery?'delivery:'+delivery:invoice?'invoice:'+invoice:JSON.stringify([source,reason,data[3],data[4]]);
+  const prior=unique.get(key);
+  if(prior){
+   if(!data[0])data[0]=prior[0];
+   if(data[0]===prior[0]&&!data[1])data[1]=prior[1];
+   for(const i of [3,4,5])if(!data[i])data[i]=prior[i];
+  }
+  unique.set(key,data);
+ }
+ for(const data of previous){
+  const [invoice,,delivery,,,,reason]=data;
+  if(delivery&&counts.has(delivery)&&/^Delivery missing from OGL/i.test(reason))continue;
+  if(delivery&&links.has(delivery)&&(links.get(delivery)||reason.startsWith('Existing invoice differs')))continue;
+  if(!delivery&&resolvedInvoices.has(invoice)&&reason==='No linked delivery note')continue;
+  add(data);
+ }
+ for(const data of current)add(data);
+ return [...unique.values()];
+}
+function sheetRows(records){
+ return records.map((row,i)=>{
+  const index=i+1;
+  const content=row.map((v,j)=>textCell(columnName(j+1)+index,v)).join('');
+  return '<row r="'+index+'">'+content+'</row>';
+ }).join('');
+}
+async function addUnmatchedSheet(zip,records,strings,counts,links){
  const workbookPath='xl/workbook.xml',relsPath='xl/_rels/workbook.xml.rels',typesPath='[Content_Types].xml';
  const read=async path=>xml(await zip.file(path).async('string'));
  const [workbook,rels,types]=await Promise.all([workbookPath,relsPath,typesPath].map(read));
@@ -196,33 +230,20 @@ async function addUnmatchedSheet(zip,records,strings,matches,links){
    return fields;
   };
   if(!oldRows.length||JSON.stringify(values(oldRows[0]))!==JSON.stringify(headers))continue;
-  const resolved=new Set([...links.values()].filter(Boolean));
-  const retained=[],seen=new Set();
-  let last=1;
-  for(const row of oldRows.slice(1)){
-   const data=values(row);
-   if(data[2]&&matches.has(data[2])&&['Delivery missing from OGL column I','Delivery missing from OGL','No confirmed invoice for delivery'].includes(data[6]))continue;
-   if(!data[2]&&resolved.has(data[0])&&data[6]==='No linked delivery note')continue;
-   retained.push(row);
-   seen.add(JSON.stringify(data));
-   last=Math.max(last,Number(row.match(/\br="(\d+)"/)[1]));
-  }
-  for(const record of records){
-   const data=record.map(v=>String(v??''));
-   const key=JSON.stringify(data);
-   if(seen.has(key))continue;
-   seen.add(key);
-   last++;
-   retained.push('<row r="'+last+'">'+data.map((value,i)=>textCell(columnName(i+1)+last,value)).join('')+'</row>');
-  }
-  zip.file(oldPath,old.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/,()=>'<sheetData>'+oldRows[0]+retained.join('')+'</sheetData>').replace(/<dimension\b[^>]*\/>/,'<dimension ref="A1:G'+last+'"/>'));
+  const merged=mergeFindings(oldRows.slice(1).map(values),records,counts,links);
+  const body=sheetRows([headers,...merged]);
+  const last=merged.length+1;
+  const updated=old.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/,()=>'<sheetData>'+body+'</sheetData>')
+   .replace(/<dimension\b[^>]*\/>/,'<dimension ref="A1:G'+last+'"/>')
+   .replace(/(<autoFilter\b[^>]*\bref="A1:G)\d+"/,(_,prefix)=>prefix+last+'"');
+  zip.file(oldPath,updated);
   return;
  }
  const sheet=append(workbook,sheets,'sheet',{name,sheetId:id});
  sheet.setAttributeNS(relNs,'r:id',rid);
  append(rels,rels.documentElement,'Relationship',{Id:rid,Type:relNs+'/worksheet',Target:path});
  append(types,types.documentElement,'Override',{PartName:'/xl/'+path,ContentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'});
- const data=[headers,...records].map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>textCell(String.fromCharCode(65+j)+(i+1),String(v??''))).join('')+'</row>').join('');
+ const data=sheetRows([headers,...mergeFindings([],records,counts,links)]);
  const cols=[23,55,20,20,24,52,34].map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('');
  zip.file('xl/'+path,'<worksheet xmlns="'+sheets.namespaceURI+'"><cols>'+cols+'</cols><sheetData>'+data+'</sheetData></worksheet>');
  for(const [path,doc] of [[workbookPath,workbook],[relsPath,rels],[typesPath,types]])zip.file(path,new XMLSerializer().serializeToString(doc));
