@@ -1,8 +1,8 @@
 import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=batch1';
-import {deliveryGroups,matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs?v=invoice-2';
-import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=unique1';
+import {deliveryGroups,matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs?v=batch-match2';
+import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=batch-match2';
 import {evaluate} from './checks.mjs';
-import {download} from './export.mjs';
+import {download} from './export.mjs?v=batch-match2';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
 const $=id=>document.getElementById(id),el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text??''});
 let activePdfs=[],rows=[],pages=[],tab='findings',busy=false,example=false;
@@ -28,6 +28,10 @@ function analyzeDeliveries(){
 function review(results=analyzeDeliveries(),match=ogl&&matchOgl(ogl,rows)){
  const report=evaluate(rows,pages);
  for(const [delivery,result] of results){
+  if(result.conflict){
+   report.findings.push({level:'Review',title:'Invoice numbers differ',reference:delivery,detail:result.display,source:result.notes.map(r=>r.source).join(' / ')});
+   continue;
+  }
   if(result.number)continue;
   report.findings.push({level:'Review',title:match?.matches.has(delivery)?'OGL matched · review invoice':'Invoice link needs review',
    reference:delivery,detail:result.reason,source:result.notes.map(r=>r.source).join(' / ')});
@@ -65,12 +69,11 @@ $('ogl-download').onclick=async()=>{
   const match=matchOgl(ogl,rows);
   const links=new Map();
   const addresses=invoiceAddresses();
-  const reasons=new Map();
-  for(const [key,result] of analyzeDeliveries()){
+  const results=analyzeDeliveries();
+  for(const [key,result] of results){
    links.set(key,result.number);
-   reasons.set(key,result.reason);
   }
-  const blob=await buildOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,reasons);
+  const blob=await buildOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,results);
   if(started!==revision){
    oglMessage='The review changed. Select Download matched OGL to generate the updated file.';
    return;
@@ -204,7 +207,7 @@ tab='findings';$('status').textContent='Illustrative example · 3 deliveries';re
 async function ingest(files){
  if(busy||!files.length)return;busy=true;$('files').disabled=$('demo').disabled=true;
  render();
- let worker;
+ const workers=[];
  const bar=$('page-progress'),box=$('analysis-progress'),count=$('page-count');
  let processed=0,errors=0,skipped=0;
  const overall=$('batch-progress');
@@ -213,7 +216,7 @@ async function ingest(files){
  overall.hidden=files.length===1;
  box.hidden=false;bar.hidden=false;bar.style.display='block';bar.removeAttribute('value');count.textContent='Preparing PDF analysis…';$('status').textContent='Starting OCR…';
  try{
-  const [{scan,scanner}]=await Promise.all([import('./scan.mjs?v=batch1'),loadHistory()]);
+  const [{scan,scanner}]=await Promise.all([import('./scan.mjs?v=batch-match2'),loadHistory()]);
   for(const [index,file] of files.entries()){
    $('batch-progress').value=index;
    const label='File '+(index+1)+' of '+files.length+' · '+file.name;
@@ -235,14 +238,19 @@ async function ingest(files){
    const before=processed,priorErrors=errors;
    const batch=Symbol();
    try{
-    worker??=await scanner();
-    await scan(file,worker,(pg,lines)=>{
+    if(!workers.length){
+     workers.push(await scanner());
+     if(files.length>1&&navigator.hardwareConcurrency>=4&&(navigator.deviceMemory??4)>=4){
+      try{workers.push(await scanner())}catch{ /* Continue with the first worker. */ }
+     }
+    }
+    await scan(file,workers,(pg,lines)=>{
     if(pg.kind!=='packing')pendingPages.push({...pg,batch});pendingRows.push(...lines.map(row=>({...row,batch})));processed++;bar.value++;
     if(pg.issue?.startsWith('OCR failed.'))errors++;
     count.textContent=bar.value+' of '+bar.max+' pages in this PDF · '+processed+' pages in batch';
-   },(page,total)=>{
+   },(page,total,last=page)=>{
     bar.max=total;bar.value=page-1;count.textContent=(page-1)+' of '+total+' pages in this PDF · '+processed+' pages in batch';
-    $('status').textContent=label+' · Analyzing page '+page+' of '+total;
+    $('status').textContent=label+' · Analyzing '+(last===page?'page '+page:'pages '+page+'–'+last)+' of '+total;
    })}catch(e){errors++;pendingPages.push({batch,source:file.name,issue:'Could not finish reading this PDF. '+e.message})}
    const pageCount=processed-before;
    const outcome=errors===priorErrors?'Completed':pageCount?'Partial':'Failed';
@@ -279,7 +287,7 @@ async function ingest(files){
   $('files').disabled=$('demo').disabled=false;
   $('files').value='';
   render();
-  try{await worker?.terminate()}catch(error){console.warn('OCR cleanup failed',error)}
+  await Promise.allSettled(workers.map(async worker=>worker.terminate()));
  }
 }
 $('files').onchange=e=>ingest([...e.target.files]);

@@ -25,11 +25,25 @@ async function preview(file,index){
   return canvas.toDataURL('image/jpeg',.8);
  }finally{await doc.destroy()}
 }
-export async function scan(file,worker,receive,progress){
+export async function scan(file,workers,receive,progress){
  const doc=await openPdf(file);
- try{for(let i=1;i<=doc.numPages;i++){
+ const pool=Array.isArray(workers)?workers:[workers];
+ // Bound memory to one active canvas per worker. Commit pages in source order.
+ try{
+  for(let first=1;first<=doc.numPages;first+=pool.length){
+   const last=Math.min(doc.numPages,first+pool.length-1);
+   progress(first,doc.numPages,last);
+   const results=await Promise.all(pool.slice(0,last-first+1).map(async(worker,offset)=>{
+    let result;
+    await scanPage(file,doc,first+offset,worker,(page,lines)=>{result=[page,lines]});
+    return result;
+   }));
+   for(const [page,lines] of results)receive(page,lines);
+  }
+ }finally{await doc.destroy()}
+}
+async function scanPage(file,doc,i,worker,receive){
   const source=file.name+' · p. '+i;
-  progress(i,doc.numPages);
   let c;
   const image=()=>preview(file,i);
   try{
@@ -42,7 +56,7 @@ export async function scan(file,worker,receive,progress){
     const missing=[!invoice.number&&'Invoice No.',!invoice.address&&'Consignee (Name and Postal Address)'].filter(Boolean);
     const issue=missing.length?'Check the scan for '+missing.join(' and ')+'.':'';
     receive({source,image,kind,invoice,issue,text:[invoice.number,invoice.address].filter(Boolean).join('\n')},[]);
-    continue;
+    return;
    }
    if(kind==='packing'){
     receive({source,kind},[]);
@@ -54,7 +68,7 @@ export async function scan(file,worker,receive,progress){
    }
   }catch(e){receive({source,image,issue:'OCR failed. Review the scan and enter the rows. '+e.message},[])}
   finally{if(c)c.width=c.height=0}
- }}finally{await doc.destroy()}
+
 }
 function pageKind(text){
  const headings=[['invoice',/\bcustoms\s+invoice\b/i],['note',/\bdelivery\s+note\b/i],['packing',/\bpacking\s+list\b/i]];
