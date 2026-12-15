@@ -1,4 +1,4 @@
-import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=653c01a';
+import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=batch1';
 import {deliveryGroups,matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs?v=invoice-2';
 import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=ogl-merge-4';
 import {evaluate} from './checks.mjs';
@@ -18,12 +18,21 @@ function invalidateWorkbook(){
  }
  $('ogl-ready').hidden=true;
 }
-function review(){
- const report=evaluate(rows,pages);
- for(const [delivery,number] of deliveryLinks(rows,pages,ogl)){
-  if(!number)report.findings.push({level:'Review',title:ogl?.counts.has(delivery)?'OGL matched · review invoice':'Invoice link needs review',reference:delivery,detail:matchDelivery(rows.filter(r=>r.delivery===delivery),pages,ogl).reason,source:rows.filter(r=>r.delivery===delivery).map(r=>r.source).join(' / ')});
+function analyzeDeliveries(){
+ const results=new Map();
+ for(const [key,notes] of deliveryGroups(rows)){
+  results.set(key,{...matchDelivery(notes,pages,ogl),notes});
  }
- if(ogl)report.findings.push(...matchOgl(ogl,rows).findings);
+ return results;
+}
+function review(results=analyzeDeliveries(),match=ogl&&matchOgl(ogl,rows)){
+ const report=evaluate(rows,pages);
+ for(const [delivery,result] of results){
+  if(result.number)continue;
+  report.findings.push({level:'Review',title:match?.matches.has(delivery)?'OGL matched · review invoice':'Invoice link needs review',
+   reference:delivery,detail:result.reason,source:result.notes.map(r=>r.source).join(' / ')});
+ }
+ if(match)report.findings.push(...match.findings);
  return report;
 }
 $('ogl-file').onchange=async e=>{
@@ -54,10 +63,13 @@ $('ogl-download').onclick=async()=>{
  oglBusy=true;oglMessage='Preparing matched workbook…';render();
  try{
   const match=matchOgl(ogl,rows);
-  const links=deliveryLinks(rows,pages,ogl);
+  const links=new Map();
   const addresses=invoiceAddresses();
   const reasons=new Map();
-  for(const [key,notes] of deliveryGroups(rows))reasons.set(key,matchDelivery(notes,pages,ogl).reason);
+  for(const [key,result] of analyzeDeliveries()){
+   links.set(key,result.number);
+   reasons.set(key,result.reason);
+  }
   const blob=await buildOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,reasons);
   if(started!==revision){
    oglMessage='The review changed. Select Download matched OGL to generate the updated file.';
@@ -80,8 +92,24 @@ function noteSheet(){
  const addresses=invoiceAddresses();
  return ['Delivery notes',[['Delivery number',...invoiceHeaders],...Array.from(deliveryLinks(rows,pages,ogl),([delivery,number])=>[delivery,number,addresses.get(number)||''])]];
 }
-function invoiceFor(row){
- return matchDelivery(row.delivery?rows.filter(r=>r.delivery===row.delivery):[row],pages,ogl).number;
+function attachPreview(details,pg){
+ const message=el('p');
+ details.append(message);
+ let request=0;
+ details.ontoggle=async()=>{
+  const current=++request;
+  message.replaceChildren();
+  if(!details.open)return;
+  message.textContent='Loading source page…';
+  try{
+   const image=el('img');
+   image.alt=pg.source;
+   image.src=await pg.image();
+   if(current===request)message.replaceChildren(image);
+  }catch{
+   if(current===request)message.textContent='Could not reopen this page. Check the original PDF.';
+  }
+ };
 }
 function combinedSheets(){
  const sheet=itemReport(rows,pages,invoiceAddresses(),ogl);
@@ -107,12 +135,13 @@ function render(){
   if(ogl&&!hasRecords)$('ogl-status').textContent='Upload a shipment PDF with readable invoices or delivery notes to enable the download.';
   if(!ogl&&hasRecords)$('ogl-status').textContent='Upload an original or previously matched OGL workbook to enable the download.';
  }
- const report=review();$('panel').replaceChildren();
- $('pairs').textContent=invoiceSheet(pages)[1].length-1;$('exact').textContent=noteSheet()[1].length-1;$('review').textContent=report.findings.filter(f=>f.level==='Review').length;
+ const results=analyzeDeliveries();
+ const report=review(results,match);$('panel').replaceChildren();
+ $('pairs').textContent=invoiceSheet(pages)[1].length-1;$('exact').textContent=results.size;$('review').textContent=report.findings.filter(f=>f.level==='Review').length;
  $('export').disabled=busy||(!rows.length&&!pages.length);
  $('combined-xlsx').disabled=busy||(!pages.length&&!rows.length);
  $('invoice-xlsx').disabled=busy||!pages.some(p=>p.kind==='invoice');
- $('notes-xlsx').disabled=busy||noteSheet()[1].length===1;
+ $('notes-xlsx').disabled=busy||!results.size;
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  $('panel').hidden=tab==='history';
  $('history-view').hidden=tab!=='history';
@@ -124,7 +153,7 @@ function render(){
  }else if(tab==='records'){
   $('panel').append(button('Add delivery note',()=>{invalidateWorkbook();rows.push({source:'Manual entry',delivery:''});render()}));
   const numbers=invoiceSheet(pages)[1].slice(1).map(([number])=>number).filter(Boolean);
-  if(rows.some(r=>r.delivery&&!invoiceFor(r)))$('panel').append(el('p','Select an invoice for each unassigned delivery to include it in an invoice group.'));
+  if(rows.some(r=>r.delivery&&!results.get(r.delivery)?.number))$('panel').append(el('p','Select an invoice for each unassigned delivery to include it in an invoice group.'));
   const body=table(['Delivery number','Invoice No.','Order number','Customer order number','Source page','']);
   rows.forEach((row,index)=>{
    const tr=body.insertRow(),input=el('input');
@@ -135,7 +164,7 @@ function render(){
    const select=el('select');
    select.append(new Option('Unassigned',''));
    numbers.forEach(number=>select.append(new Option(number,number)));
-   select.value=invoiceFor(row);
+   select.value=results.get(row.delivery)?.number||'';
    select.setAttribute('aria-label','Invoice for delivery row '+(index+1));
    select.onchange=()=>{
     invalidateWorkbook();
@@ -150,7 +179,7 @@ function render(){
   });
  }else{
   if(!pages.length)$('panel').append(el('p',example?'The example uses illustrative rows. Import PDFs to inspect scans.':'Imported pages appear here.'));
-  pages.forEach(pg=>{const d=el('details');d.append(el('summary',(({invoice:'Customs invoice',note:'Delivery note',packing:'Packing list'}[pg.kind]||'Unclassified')+' · ')+pg.source+(pg.issue?' · Review required':'')));if(pg.issue){d.append(el('p',pg.issue),button('Mark page reviewed',()=>{pg.issue='';render()}))}if(pg.image){const im=el('img');im.src=pg.image;im.alt=pg.source;d.append(im)}d.append(el('pre',pg.text||''));$('panel').append(d)});
+  pages.forEach(pg=>{const d=el('details');d.append(el('summary',(({invoice:'Customs invoice',note:'Delivery note',packing:'Packing list'}[pg.kind]||'Unclassified')+' · ')+pg.source+(pg.issue?' · Review required':'')));if(pg.issue){d.append(el('p',pg.issue),button('Mark page reviewed',()=>{pg.issue='';render()}))}if(pg.image)attachPreview(d,pg);d.append(el('pre',pg.text||''));$('panel').append(d)});
  }
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();if(tab==='history')loadHistory()});
@@ -174,17 +203,29 @@ tab='findings';$('status').textContent='Illustrative example · 3 deliveries';re
 };
 async function ingest(files){
  if(busy||!files.length)return;busy=true;$('files').disabled=$('demo').disabled=true;
+ render();
  let worker;
  const bar=$('page-progress'),box=$('analysis-progress'),count=$('page-count');
  let processed=0,errors=0,skipped=0;
+ const overall=$('batch-progress');
+ overall.max=files.length;
+ overall.value=0;
+ overall.hidden=files.length===1;
  box.hidden=false;bar.hidden=false;bar.style.display='block';bar.removeAttribute('value');count.textContent='Preparing PDF analysis…';$('status').textContent='Starting OCR…';
  try{
-  const {scan,scanner}=await import('./scan.mjs');
+  const [{scan,scanner}]=await Promise.all([import('./scan.mjs?v=batch1'),loadHistory()]);
   for(const [index,file] of files.entries()){
+   $('batch-progress').value=index;
    const label='File '+(index+1)+' of '+files.length+' · '+file.name;
    $('status').textContent='Opening '+label;bar.removeAttribute('value');count.textContent='Counting pages…';
    if(!/\.pdf$/i.test(file.name)){errors++;pages.push({source:file.name,issue:'Unsupported file. Choose a PDF.'});continue}
-   const entry=await checkUpload(file,'Shipment PDF',activePdfs);
+   let entry;
+   try{entry=await checkUpload(file,'Shipment PDF',activePdfs)}
+   catch(error){
+    errors++;
+    pages.push({source:file.name,issue:'Could not read file. '+error.message});
+    continue;
+   }
    if(!entry){skipped++;continue}
    invalidateWorkbook();
    if(example){example=false;rows=[];pages=[]}
@@ -198,9 +239,9 @@ async function ingest(files){
     await scan(file,worker,(pg,lines)=>{
     if(pg.kind!=='packing')pendingPages.push({...pg,batch});pendingRows.push(...lines.map(row=>({...row,batch})));processed++;bar.value++;
     if(pg.issue?.startsWith('OCR failed.'))errors++;
-    count.textContent=bar.value+' of '+bar.max+' pages processed';render();
+    count.textContent=bar.value+' of '+bar.max+' pages in this PDF · '+processed+' pages in batch';
    },(page,total)=>{
-    bar.max=total;bar.value=page-1;count.textContent=(page-1)+' of '+total+' pages processed';
+    bar.max=total;bar.value=page-1;count.textContent=(page-1)+' of '+total+' pages in this PDF · '+processed+' pages in batch';
     $('status').textContent=label+' · Analyzing page '+page+' of '+total;
    })}catch(e){errors++;pendingPages.push({batch,source:file.name,issue:'Could not finish reading this PDF. '+e.message})}
    const pageCount=processed-before;
@@ -222,6 +263,7 @@ async function ingest(files){
    }
    await recordUpload(entry,outcome,pageCount);
   }
+  overall.value=files.length;
   if(skipped===files.length){
    box.hidden=true;
    $('status').textContent='Duplicate upload skipped.';
@@ -229,9 +271,9 @@ async function ingest(files){
   }
   if(tab!=='history')tab='findings';
   $('status').textContent=errors?'Analysis finished with errors. Check Source pages.':'Analysis complete. Results are ready.';
-  if(rows.some(row=>row.delivery&&!invoiceFor(row)))$('status').textContent+=' Review invoice assignments under Extracted rows.';
+  if([...analyzeDeliveries().values()].some(result=>!result.number))$('status').textContent+=' Review invoice assignments under Extracted rows.';
   bar.hidden=Boolean(errors);bar.style.display=errors?'none':'block';
-  count.textContent=processed+' '+(processed===1?'page':'pages')+' processed across this upload.'+(skipped?' Duplicates skipped: '+skipped:'');
+  count.textContent=files.length+(files.length===1?' file':' files')+' checked · '+processed+' '+(processed===1?'page':'pages')+' processed across this upload.'+(skipped?' Duplicates skipped: '+skipped:'');
  }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{
   busy=false;
   $('files').disabled=$('demo').disabled=false;
@@ -251,7 +293,8 @@ $('notes-xlsx').onclick=()=>{
  download([noteSheet()],'Delivery notes.xlsx');
 };
 $('export').onclick=()=>{
- const {findings}=review();
+ const results=analyzeDeliveries();
+ const {findings}=review(results);
  const ordered=[...findings].sort((a,b)=>(a.level!=='Review')-(b.level!=='Review')||a.title.localeCompare(b.title));
  const counts=new Map();
  for(const {level,title} of ordered){
@@ -264,7 +307,7 @@ $('export').onclick=()=>{
   ['Customs invoices',invoiceSheet(pages)[1].length-1],
   ['Total findings',findings.length],
   ['Needs review',findings.filter(f=>f.level==='Review').length],
-  ['Delivery numbers',noteSheet()[1].length-1],
+  ['Delivery numbers',results.size],
   [],['Finding type','Count','Result']
  ];
  for(const [level,checks] of counts){

@@ -4,16 +4,36 @@ import {readInvoice} from './invoice.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.min.mjs',import.meta.url).href;
 const asset=f=>new URL('./lib/'+f,import.meta.url).href;
 export async function scanner(){const worker=await Tesseract.createWorker('eng',1,{workerPath:asset('worker.min.js'),corePath:asset('tesseract-core-lstm.wasm.js'),langPath:asset('')});await worker.setParameters({tessedit_pageseg_mode:'11'});return worker}
+async function renderPage(doc,index){
+ const page=await doc.getPage(index);
+ const viewport=page.getViewport({scale:2.6});
+ const canvas=document.createElement('canvas');
+ canvas.width=viewport.width;
+ canvas.height=viewport.height;
+ try{
+  await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+  return canvas;
+ }finally{page.cleanup()}
+}
+async function openPdf(file){
+ return pdfjs.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,wasmUrl:asset("wasm/")}).promise;
+}
+async function preview(file,index){
+ const doc=await openPdf(file);
+ try{
+  const canvas=await renderPage(doc,index);
+  return canvas.toDataURL('image/jpeg',.8);
+ }finally{await doc.destroy()}
+}
 export async function scan(file,worker,receive,progress){
- const doc=await pdfjs.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,wasmUrl:asset("wasm/")}).promise;
+ const doc=await openPdf(file);
  try{for(let i=1;i<=doc.numPages;i++){
-  const source=file.name+' Â· p. '+i;
+  const source=file.name+' · p. '+i;
   progress(i,doc.numPages);
-  const page=await doc.getPage(i),view=page.getViewport({scale:2.6}),c=document.createElement('canvas');
-  c.width=view.width;c.height=view.height;
-  await page.render({canvasContext:c.getContext('2d'),viewport:view}).promise;
-  const image=c.toDataURL('image/jpeg',0.65);
+  let c;
+  const image=()=>preview(file,i);
   try{
+   c=await renderPage(doc,i);
    const {data}=await worker.recognize(c,{}, {blocks:true,text:true});
    const words=(data.blocks||[]).flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words))).map(w=>({t:w.text,confidence:w.confidence,x:w.bbox.x0/c.width,y:(w.bbox.y0+w.bbox.y1)/2/c.height}));
    const kind=pageKind(data.text);
@@ -22,7 +42,7 @@ export async function scan(file,worker,receive,progress){
     const missing=[!invoice.number&&'Invoice No.',!invoice.address&&'Consignee (Name and Postal Address)'].filter(Boolean);
     const issue=missing.length?'Check the scan for '+missing.join(' and ')+'.':'';
     receive({source,image,kind,invoice,issue,text:[invoice.number,invoice.address].filter(Boolean).join('\n')},[]);
-    c.width=c.height=0;page.cleanup();continue;
+    continue;
    }
    if(kind==='packing'){
     receive({source,kind},[]);
@@ -33,7 +53,7 @@ export async function scan(file,worker,receive,progress){
     receive({source,image,kind,issue:'Could not identify the document heading. Check this page.'},[]);
    }
   }catch(e){receive({source,image,issue:'OCR failed. Review the scan and enter the rows. '+e.message},[])}
-  c.width=c.height=0;page.cleanup();
+  finally{if(c)c.width=c.height=0}
  }}finally{await doc.destroy()}
 }
 function pageKind(text){

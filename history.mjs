@@ -34,7 +34,6 @@ export async function checkUpload(file,type,active=[]){
  const hash=await crypto.subtle.digest('SHA-256',bytes);
  const fingerprint=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
  if(type==='Shipment PDF'){
-  await loadHistory();
   const pdfs=entries.filter(e=>e.type===type);
   const sameName=e=>e.name.toLowerCase()===file.name.toLowerCase();
   const identical=e=>e.fingerprint===fingerprint;
@@ -73,7 +72,9 @@ export async function recordUpload(entry,status,pages){
    tx.objectStore('uploads').add(record);
   });
  }catch{fallback.unshift(record);storageWarning()}
- await loadHistory();
+ entries.unshift(record);
+ byId('pdf-history').textContent='PDF history ('+entries.filter(e=>e.type==='Shipment PDF').length+')';
+ if(!byId('history-view').hidden)showHistory();
 }
 let entries=[],page=0;
 const pageSize=50;
