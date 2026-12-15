@@ -60,9 +60,7 @@ function fillRow(row,index,columns,values,strings,header){
   const refreshMatch=!header&&(i===4||i===3||i===0&&values[0].includes(' / '));
   if(cell&&cellValue(cell,strings)&&!refreshMatch)continue;
   const style=cell?.match(/\bs="\d+"/)?.[0];
-  const created=typeof values[i]==='boolean'
-   ?'<c r="'+col+index+'" t="b"><v>'+Number(values[i])+'</v></c>'
-   :textCell(col+index,values[i]);
+  const created=textCell(col+index,i===4&&!header?(values[i]?'True':'False'):values[i]);
   updates.set(col,style?created.replace('<c ','<c '+style+' '):created);
  }
  if(!updates.size)return row;
@@ -137,7 +135,14 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,results)
  let header=true;
  const result=book.sheet.replace(rowPattern,row=>{
   const key=readKey(row,book.strings);
-  if(!header&&!matches.has(key))return row;
+  if(!header&&!matches.has(key)){
+   // Convert legacy flags on deliveries outside this batch without recalculating them.
+   if(!row.includes('t="b"'))return row;
+   return row.replace(cells,(cell,col)=>{
+    if(col!==book.columns[4]||!cell.includes('t="b"')||/<f\b/.test(cell))return cell;
+    return cell.replace(/<v>([01])<\/v>/,(_,bit)=>'<is><t>'+(bit==='1'?'True':'False')+'</t></is>').replace('t="b"','t="inlineStr"');
+   });
+  }
   const index=row.match(/\br="(\d+)"/)[1];
   const {number:invoice,display:number,conflict,agrees,reason:original}=results.get(key)||{};
   let reason=original;
@@ -194,7 +199,7 @@ function sheetRows(records){
  return records.map((row,i)=>{
   const index=i+1;
   const content=row.map((v,j)=>textCell(columnName(j+1)+index,v)).join('')+
-   (i===0?textCell('H1','Invoice match'):'<c r="H'+index+'" t="b"><v>0</v></c>');
+   textCell('H'+index,i===0?'Invoice match':'False');
   return '<row r="'+index+'">'+content+'</row>';
  }).join('');
 }
