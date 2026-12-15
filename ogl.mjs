@@ -11,6 +11,70 @@ function readKey(row,strings,pattern=deliveryCell){
  return value.trim().replace(/^(\d+)\.0+$/, '$1');
 }
 const fields=['C','F','U','V'].map(column=>new RegExp(deliveryCell.source.replace('I',column)));
+const outputHeaders=['Invoice No.','Delivery number','Consignee (Name and Postal Address)','Invoice match or review reason'];
+const cells=/<c\b[^>]*?\br="([A-Z]+)\d+"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g;
+function columnNumber(label){
+ let number=0;
+ for(const letter of label)number=number*26+letter.charCodeAt(0)-64;
+ return number;
+}
+function columnName(number){
+ let name='';
+ while(number>0){
+  number--;
+  name=String.fromCharCode(65+number%26)+name;
+  number=Math.floor(number/26);
+ }
+ return name;
+}
+function cellValue(cell,strings){
+ return readKey(cell,strings,/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/);
+}
+function outputColumns(sheet,first,strings){
+ const occupied=new Set();
+ for(const [,col] of sheet.matchAll(/<c\b[^>]*?\br="([W-Z]|[A-Z]{2,})\d+"/g))occupied.add(col);
+ const named=new Map();
+ for(const [cell,col] of first.matchAll(cells)){
+  if(columnNumber(col)>22)named.set(cellValue(cell,strings).toLowerCase(),col);
+ }
+ let end=Math.max(26,...Array.from(occupied,columnNumber));
+ const columns=outputHeaders.map((title,i)=>{
+  const preferred=columnName(23+i);
+  const existing=named.get(title.toLowerCase());
+  if(existing)return existing;
+  if(!occupied.has(preferred))return preferred;
+  if(end>=16384)throw Error('No space for additional match columns in this worksheet.');
+  return columnName(++end);
+ });
+ return {columns,end};
+}
+function fillRow(row,index,columns,values,strings,header){
+ const updates=new Map();
+ const existing=new Map();
+ for(const [cell,col] of row.matchAll(cells)){
+  if(columns.includes(col))existing.set(col,cell);
+ }
+ const prior=existing.get(columns[0]);
+ const hasInvoice=prior&&cellValue(prior,strings);
+ for(const [i,col] of columns.entries()){
+  const cell=existing.get(col);
+  if(!values[i]||cell&&/<f\b/.test(cell))continue;
+  const updatingReason=!header&&i===3&&!hasInvoice&&values[0];
+  if(cell&&cellValue(cell,strings)&&!updatingReason)continue;
+  const style=cell?.match(/\bs="\d+"/)?.[0];
+  const created=textCell(col+index,values[i]);
+  updates.set(col,style?created.replace('<c ','<c '+style+' '):created);
+ }
+ if(!updates.size)return row;
+ const pending=[...updates.keys()].sort((a,b)=>columnNumber(a)-columnNumber(b));
+ function before(limit){
+  let added='';
+  while(pending.length&&columnNumber(pending[0])<limit)added+=updates.get(pending.shift());
+  return added;
+ }
+ const updated=row.replace(cells,(cell,col)=>before(columnNumber(col))+(updates.has(col)?'':cell));
+ return updated.replace(/ spans="[^"]*"/,'').replace(/<extLst\b|<\/row>/,tag=>before(Infinity)+tag);
+}
 export async function openOgl(file){
  const bytes=await file.arrayBuffer();
  const zip=await JSZip.loadAsync(bytes);
@@ -20,20 +84,27 @@ export async function openOgl(file){
   const sheet=await entry.async('string');
   const first=sheet.match(/<row\b[^>]*>[\s\S]*?<\/row>/)?.[0];
   if(!first||readKey(first,strings).toLowerCase()!=='dely no')continue;
-  if(/<c\b[^>]*\br="(?:[W-Z]|[A-Z]{2,})\d+"/.test(sheet))throw Error('Use the original OGL export with columns A through V. This sheet already has cells beyond V.');
+  const {columns,end}=outputColumns(sheet,first,strings);
+  const previous=new Map();
+  const invoiceCell=new RegExp(deliveryCell.source.replace('I',columns[0]));
   const counts=new Map(),details=new Map();
   const headers=fields.map(pattern=>readKey(first,strings,pattern).toLowerCase());
   const expected=['item number','co no','ctr','customs stat no'];
   for(const [row] of sheet.matchAll(rowPattern)){
    const key=readKey(row,strings);
    if(/^\d+$/.test(key)&&!/^0+$/.test(key)){
+    const prior=readKey(row,strings,invoiceCell);
+    if(prior){
+     if(!previous.has(key))previous.set(key,new Set());
+     previous.get(key).add(prior);
+    }
     counts.set(key,(counts.get(key)||0)+1);
     const [id,order,origin,code]=fields.map((pattern,i)=>headers[i]===expected[i]?readKey(row,strings,pattern):'');
     if(!details.has(key))details.set(key,[]);
     details.get(key).push({id,order:order.replace(/^0+(?=\d)/,''),origin,code});
    }
   }
-  return {file,bytes,entry:entry.name,sheet,strings,counts,details};
+  return {file,bytes,entry:entry.name,sheet,strings,counts,details,columns,end,previous};
  }
  throw Error('Column I of the first data row must be headed Dely no. Choose the OGL .xlsx export.');
 }
@@ -55,25 +126,36 @@ function textCell(address,text){
 }
 export async function buildOgl(book,{matches},links,unmatched,addresses,reasons){
  const zip=await JSZip.loadAsync(book.bytes);
+ const conflicts=new Set();
  let header=true;
  const result=book.sheet.replace(rowPattern,row=>{
   const key=readKey(row,book.strings);
   if(!header&&!matches.has(key))return row;
   const index=row.match(/\br="(\d+)"/)[1];
   const invoice=links.get(key);
-  const added=header?textCell('W'+index,'Invoice No.')+textCell('X'+index,'Delivery number')+textCell('Y'+index,'Consignee (Name and Postal Address)')+textCell('Z'+index,'Invoice match or review reason'):
-    (invoice?textCell('W'+index,invoice):'')+textCell('X'+index,key)+textCell('Y'+index,addresses.get(invoice)||'')+textCell('Z'+index,reasons.get(key)||'');
+  const prior=book.previous.get(key);
+  if(!header&&prior&&(prior.size>1||invoice&&!prior.has(invoice))){
+   if(!conflicts.has(key)){
+    conflicts.add(key);
+    unmatched.push([invoice,addresses.get(invoice),key,'','',book.file.name,'Existing invoice differs: '+[...prior].join(', ')+'. Existing entries retained.']);
+   }
+   return fillRow(row,index,book.columns,['',key,'',''],book.strings,false);
+  }
+  const number=invoice||prior?.values().next().value;
+  const values=header?outputHeaders:[number,key,addresses.get(number),number&&!invoice?'Existing OGL invoice':reasons.get(key)];
+  const output=fillRow(row,index,book.columns,values,book.strings,header);
   header=false;
-  return row.replace(/ spans="[^"]*"/,'').replace('</row>',added+'</row>');
- }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)[A-Z]+(\d+")/,'$1Z$2');
+  return output;
+ }).replace(/(<dimension\b[^>]*ref="[A-Z]+\d+:)([A-Z]+)(\d+")/,(_,start,col,finish)=>
+  start+columnName(Math.max(columnNumber(col),book.end))+finish);
  zip.file(book.entry,result);
- await addUnmatchedSheet(zip,unmatched);
+ await addUnmatchedSheet(zip,unmatched,book.strings,matches,links);
  return zip.generateAsync({
   type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   compression:'DEFLATE',compressionOptions:{level:1}
  });
 }
-async function addUnmatchedSheet(zip,records){
+async function addUnmatchedSheet(zip,records,strings,matches,links){
  const workbookPath='xl/workbook.xml',relsPath='xl/_rels/workbook.xml.rels',typesPath='[Content_Types].xml';
  const read=async path=>xml(await zip.file(path).async('string'));
  const [workbook,rels,types]=await Promise.all([workbookPath,relsPath,typesPath].map(read));
@@ -97,11 +179,49 @@ async function addUnmatchedSheet(zip,records){
   parent.appendChild(node);
   return node;
  }
+ const headers=['Invoice No.','Consignee (Name and Postal Address)','Delivery number','Order number','Customer order number','Source PDF / page','Reason'];
+ // Keep previous review records, removing only entries resolved by this upload.
+ for(const existingSheet of existing){
+  if(!/^Unmatched( \d+)?$/i.test(existingSheet.getAttribute('name')))continue;
+  const relId=existingSheet.getAttributeNS(relNs,'id');
+  const target=[...rels.documentElement.children].find(r=>r.getAttribute('Id')===relId)?.getAttribute('Target');
+  if(!target)continue;
+  const oldPath=target.startsWith('/')?target.slice(1):'xl/'+target;
+  if(!zip.file(oldPath))continue;
+  const old=await zip.file(oldPath).async('string');
+  const oldRows=[...old.matchAll(rowPattern)].map(m=>m[0]);
+  const values=row=>{
+   const fields=Array(7).fill('');
+   for(const [cell,col] of row.matchAll(cells))fields[columnNumber(col)-1]=cellValue(cell,strings);
+   return fields;
+  };
+  if(!oldRows.length||JSON.stringify(values(oldRows[0]))!==JSON.stringify(headers))continue;
+  const resolved=new Set([...links.values()].filter(Boolean));
+  const retained=[],seen=new Set();
+  let last=1;
+  for(const row of oldRows.slice(1)){
+   const data=values(row);
+   if(data[2]&&matches.has(data[2])&&['Delivery missing from OGL column I','Delivery missing from OGL','No confirmed invoice for delivery'].includes(data[6]))continue;
+   if(!data[2]&&resolved.has(data[0])&&data[6]==='No linked delivery note')continue;
+   retained.push(row);
+   seen.add(JSON.stringify(data));
+   last=Math.max(last,Number(row.match(/\br="(\d+)"/)[1]));
+  }
+  for(const record of records){
+   const data=record.map(v=>String(v??''));
+   const key=JSON.stringify(data);
+   if(seen.has(key))continue;
+   seen.add(key);
+   last++;
+   retained.push('<row r="'+last+'">'+data.map((value,i)=>textCell(columnName(i+1)+last,value)).join('')+'</row>');
+  }
+  zip.file(oldPath,old.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/,()=>'<sheetData>'+oldRows[0]+retained.join('')+'</sheetData>').replace(/<dimension\b[^>]*\/>/,'<dimension ref="A1:G'+last+'"/>'));
+  return;
+ }
  const sheet=append(workbook,sheets,'sheet',{name,sheetId:id});
  sheet.setAttributeNS(relNs,'r:id',rid);
  append(rels,rels.documentElement,'Relationship',{Id:rid,Type:relNs+'/worksheet',Target:path});
  append(types,types.documentElement,'Override',{PartName:'/xl/'+path,ContentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'});
- const headers=['Invoice No.','Consignee (Name and Postal Address)','Delivery number','Order number','Customer order number','Source PDF / page','Reason'];
  const data=[headers,...records].map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>textCell(String.fromCharCode(65+j)+(i+1),String(v??''))).join('')+'</row>').join('');
  const cols=[23,55,20,20,24,52,34].map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('');
  zip.file('xl/'+path,'<worksheet xmlns="'+sheets.namespaceURI+'"><cols>'+cols+'</cols><sheetData>'+data+'</sheetData></worksheet>');

@@ -1,6 +1,6 @@
 import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=653c01a';
 import {deliveryGroups,matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs?v=invoice-2';
-import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=ogl-save-3';
+import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=ogl-merge-4';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
@@ -65,7 +65,7 @@ $('ogl-download').onclick=async()=>{
   }
   const link=$('ogl-save');
   link.href=URL.createObjectURL(blob);
-  link.download=ogl.file.name.replace(/\.xlsx$/i,'')+' - matched.xlsx';
+  link.download=ogl.file.name.replace(/(?: - matched)*\.xlsx$/i,'')+' - matched.xlsx';
   $('ogl-ready').hidden=false;
   oglMessage='';
   link.click();
@@ -105,7 +105,7 @@ function render(){
  $('ogl-download').disabled=busy||oglBusy||!ogl||!hasRecords;
  if(!oglMessage&&!busy&&!oglBusy){
   if(ogl&&!hasRecords)$('ogl-status').textContent='Upload a shipment PDF with readable invoices or delivery notes to enable the download.';
-  if(!ogl&&hasRecords)$('ogl-status').textContent='Upload the original OGL Excel workbook to enable the download.';
+  if(!ogl&&hasRecords)$('ogl-status').textContent='Upload an original or previously matched OGL workbook to enable the download.';
  }
  const report=review();$('panel').replaceChildren();
  $('pairs').textContent=invoiceSheet(pages)[1].length-1;$('exact').textContent=noteSheet()[1].length-1;$('review').textContent=report.findings.filter(f=>f.level==='Review').length;
