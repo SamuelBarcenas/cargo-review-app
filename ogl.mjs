@@ -48,16 +48,24 @@ function outputColumns(sheet,first,strings){
  });
  return {columns,end};
 }
+function provisionalReason(reason){
+ return /^(Source PDF candidates:|No readable invoice in source PDF)/.test(reason);
+}
 function fillRow(row,index,columns,values,strings,header){
  const updates=new Map();
  const existing=new Map();
  for(const [cell,col] of row.matchAll(cells)){
   if(columns.includes(col))existing.set(col,cell);
  }
+ const replacing=!header&&provisionalReason(cellValue(existing.get(columns[3])||'',strings));
  for(const [i,col] of columns.entries()){
   const cell=existing.get(col);
+  if(replacing&&i===2&&cell&&!/<f\b/.test(cell)&&!values[i]){
+   updates.set(col,'');
+   continue;
+  }
   if((!values[i]&&values[i]!==false)||cell&&/<f\b/.test(cell))continue;
-  const refreshMatch=!header&&(i===4||i===3||i===0&&values[0].includes(' / '));
+  const refreshMatch=!header&&(i===4||i===3||i===0||replacing&&i===2);
   if(cell&&cellValue(cell,strings)&&!refreshMatch)continue;
   const style=cell?.match(/\bs="\d+"/)?.[0];
   const created=textCell(col+index,i===4&&!header?(values[i]?'True':'False'):values[i]);
@@ -85,13 +93,23 @@ export async function openOgl(file){
   const {columns,end}=outputColumns(sheet,first,strings);
   const previous=new Map();
   const invoiceCell=new RegExp(deliveryCell.source.replace('I',columns[0]));
+  const reasonCell=new RegExp(deliveryCell.source.replace('I',columns[3]));
   const counts=new Map(),details=new Map();
   const headers=fields.map(pattern=>readKey(first,strings,pattern).toLowerCase());
   const expected=['item number','co no','ctr','customs stat no'];
   for(const [row] of sheet.matchAll(rowPattern)){
    const key=readKey(row,strings);
    if(/^\d+$/.test(key)&&!/^0+$/.test(key)){
-    const prior=readKey(row,strings,invoiceCell);
+    let prior=readKey(row,strings,invoiceCell);
+    if(prior){
+     const reason=readKey(row,strings,reasonCell);
+     if(provisionalReason(reason)){
+      const saved=reason.match(/\| Existing OGL: ([^.]+)/)?.[1]||'';
+      const candidates=reason.match(/^Source PDF candidates: ([^|.]+)/)?.[1].trim().split(' / ')||[];
+      const generated=[...new Set([saved,...candidates].filter(Boolean))].join(' / ')||'Invoice unavailable';
+      if(prior===generated)prior=saved;
+     }
+    }
     if(prior){
      if(!previous.has(key))previous.set(key,new Set());
      for(const number of prior.split(/\s+\/\s+/))previous.get(key).add(number);
@@ -126,7 +144,11 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,results)
  const zip=await JSZip.loadAsync(book.bytes);
  for(const record of unmatched){
   const result=results.get(record[2]);
-  if(result?.conflict){
+  if(result?.provisional){
+   record[0]=result.display;
+   record[1]=result.address;
+   record[6]+='. '+result.reason;
+  }else if(result?.conflict){
    record[0]=result.display;
    record[6]+='. Invoice numbers differ.';
   }
@@ -144,7 +166,7 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,results)
    });
   }
   const index=row.match(/\br="(\d+)"/)[1];
-  const {number:invoice,display:number,conflict,agrees,reason:original}=results.get(key)||{};
+  const {number:invoice,display:number,conflict,agrees,provisional,address,reason:original}=results.get(key)||{};
   let reason=original;
   if(conflict){
    reason='Invoice numbers differ. Review the listed numbers.';
@@ -152,10 +174,10 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,results)
     conflicts.add(key);
     unmatched.push([number,'',key,'','',book.file.name,'Existing invoice differs: '+number]);
    }
-  }else if(!invoice&&number){
+  }else if(!provisional&&!invoice&&number){
    reason='Existing OGL invoice. PDF invoice unresolved.';
   }
-  const values=header?outputHeaders:[number,key,addresses.get(number),reason,agrees];
+  const values=header?outputHeaders:[number,key,address||addresses.get(number),reason,agrees];
   const output=fillRow(row,index,book.columns,values,book.strings,header);
   header=false;
   return output;

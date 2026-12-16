@@ -1,6 +1,6 @@
 import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=batch1';
-import {deliveryGroups,matchDelivery,itemReport,deliveryLinks,unmatchedRecords} from './links.mjs?v=english-flags1';
-import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=english-flags1';
+import {deliveryGroups,matchDelivery,itemReport,unmatchedRecords} from './links.mjs?v=source2';
+import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=source2';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs?v=english-flags1';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
@@ -93,7 +93,8 @@ function invoiceAddresses(){
 }
 function noteSheet(){
  const addresses=invoiceAddresses();
- return ['Delivery notes',[['Delivery number',...invoiceHeaders],...Array.from(deliveryLinks(rows,pages,ogl),([delivery,number])=>[delivery,number,addresses.get(number)||''])]];
+ return ['Delivery notes',[['Delivery number',...invoiceHeaders,'Invoice match','Match or review reason'],
+  ...Array.from(analyzeDeliveries(),([delivery,r])=>[delivery,r.display,r.address||addresses.get(r.number)||'',r.agrees,r.reason])]];
 }
 function attachPreview(details,pg){
  const message=el('p');
