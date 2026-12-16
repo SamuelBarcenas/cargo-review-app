@@ -205,7 +205,7 @@ $('demo').onclick=()=>{
 tab='findings';$('status').textContent='Illustrative example · 3 deliveries';render()
 };
 async function ingest(files){
- if(busy||!files.length)return;busy=true;$('files').disabled=$('demo').disabled=true;
+ if(busy||!files.length)return;busy=true;$('files').disabled=$('folder').disabled=$('demo').disabled=true;
  render();
  const workers=[];
  const bar=$('page-progress'),box=$('analysis-progress'),count=$('page-count');
@@ -284,13 +284,30 @@ async function ingest(files){
   count.textContent=files.length+(files.length===1?' file':' files')+' checked · '+processed+' '+(processed===1?'page':'pages')+' processed across this upload.'+(skipped?' Duplicates skipped: '+skipped:'');
  }catch(e){box.hidden=true;$('status').textContent='OCR could not start. '+e.message}finally{
   busy=false;
-  $('files').disabled=$('demo').disabled=false;
+  $('files').disabled=$('folder').disabled=$('demo').disabled=false;
   $('files').value='';
   render();
   await Promise.allSettled(workers.map(async worker=>worker.terminate()));
  }
 }
 $('files').onchange=e=>ingest([...e.target.files]);
+const folder=$('folder');
+$('folder-label').hidden=!('webkitdirectory' in folder);
+folder.onchange=()=>{
+ const selected=[...folder.files];
+ folder.value='';
+ if(!selected.length)return;
+ const pdfs=selected.filter(file=>/\.pdf$/i.test(file.name));
+ if(!pdfs.length){
+  $('status').textContent='No PDFs found in this folder or its subfolders. Choose another folder.';
+  return;
+ }
+ // Keep relative paths in history and source references for repeated filenames.
+ const order=new Intl.Collator(undefined,{numeric:true});
+ pdfs.sort((a,b)=>order.compare(a.webkitRelativePath,b.webkitRelativePath));
+ ingest(pdfs.map(file=>new File([file],file.webkitRelativePath||file.name,
+  {type:'application/pdf',lastModified:file.lastModified})));
+};
 $('drop').ondragover=e=>e.preventDefault();
 $('drop').ondrop=e=>{e.preventDefault();ingest([...e.dataTransfer.files])};
 $('combined-xlsx').onclick=()=>download(combinedSheets(),'Invoices and deliveries.xlsx');

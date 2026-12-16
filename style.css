@@ -14,3 +14,10 @@ nav,.tools{flex-wrap:wrap}
 #repeat-action{margin-top:12px}#history-view .status{flex-wrap:wrap}
 
 #batch-progress{width:100%;height:10px;accent-color:#468557}
+
+#drop>div:nth-child(2){flex:1 1 280px;min-width:0}
+.pdf-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pdf-actions label{margin:0}
+.pdf-actions input{height:100%;padding:0}
+.pdf-actions label:has(input:disabled){opacity:.55}
+@media(max-width:960px){#drop{flex-wrap:wrap}}
