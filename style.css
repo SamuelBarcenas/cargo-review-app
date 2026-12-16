@@ -21,3 +21,8 @@ nav,.tools{flex-wrap:wrap}
 .pdf-actions input{height:100%;padding:0}
 .pdf-actions label:has(input:disabled){opacity:.55}
 @media(max-width:960px){#drop{flex-wrap:wrap}}
+
+#history-actions{border:0;margin:0;padding:0}
+#clear-history{color:#962f22;border-color:#d9aaa3}
+#clear-history:hover:enabled{background:#fff0ed}
+#history-message:not(:empty){margin-top:10px;font-weight:600}

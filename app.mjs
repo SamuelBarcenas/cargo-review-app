@@ -1,4 +1,4 @@
-import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=batch1';
+import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=reset1';
 import {deliveryGroups,matchDelivery,itemReport,unmatchedRecords} from './links.mjs?v=source2';
 import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=source2';
 import {evaluate} from './checks.mjs';
@@ -149,6 +149,7 @@ function render(){
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
  $('panel').hidden=tab==='history';
  $('history-view').hidden=tab!=='history';
+ $('history-actions').disabled=busy||oglBusy;
  if(tab==='history')return;
  if(tab==='findings'){
   if(!report.findings.length){const p=el('p',pages.length||rows.length?'No findings to review.':'Upload a PDF or load the example to see findings.');p.className='empty';$('panel').append(p);return}

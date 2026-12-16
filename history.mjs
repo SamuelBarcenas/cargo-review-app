@@ -43,7 +43,7 @@ export async function checkUpload(file,type,active=[]){
   const dialog=byId('repeat');
   byId('repeat-title').textContent=identical(previous)?'PDF previously uploaded':'Same filename, different contents';
   byId('prior-file').textContent=file.name+' — previous upload: '+previous.name+' · '+new Date(previous.time).toLocaleString()+' · '+previous.status;
-  byId('repeat-action').textContent=current?'Replacing updates the results for this file in the current review after successful processing. Both uploads stay in history.':'This PDF has a history entry. Process it again to include it in this review.';
+  byId('repeat-action').textContent=current?'Replacing updates the results for this file in the current review after successful processing. The replacement is recorded in history.':'This PDF has a history entry. Process it again to include it in this review.';
   byId('replace-file').textContent=current?'Replace previous':'Process again';
   dialog.returnValue='skip';
   const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
@@ -73,15 +73,20 @@ export async function recordUpload(entry,status,pages){
   });
  }catch{fallback.unshift(record);storageWarning()}
  entries.unshift(record);
+ byId('history-message').textContent='';
  byId('pdf-history').textContent='PDF history ('+entries.filter(e=>e.type==='Shipment PDF').length+')';
  if(!byId('history-view').hidden)showHistory();
 }
-let entries=[],page=0;
+let entries=[],page=0,clearing=false;
 const pageSize=50;
 function showHistory(){
  const query=byId('history-search').value.trim().toLowerCase();
  const kind=byId('history-kind').value;
  const results=entries.filter(entry=>(!kind||entry.type===kind)&&entry.name.toLowerCase().includes(query));
+ const clear=byId('clear-history');
+ clear.textContent=kind==='Shipment PDF'?'Clear PDF history':kind?'Clear Excel history':'Clear all history';
+ clear.disabled=clearing||!entries.some(entry=>!kind||entry.type===kind);
+ page=Math.min(page,Math.max(0,Math.ceil(results.length/pageSize)-1));
  const start=page*pageSize;
  const body=byId('history-rows');
  body.replaceChildren();
@@ -111,6 +116,40 @@ export async function loadHistory(){
  byId('pdf-history').textContent='PDF history ('+entries.filter(e=>e.type==='Shipment PDF').length+')';
  showHistory();
 }
+byId('clear-history').onclick=async()=>{
+ const kind=byId('history-kind').value;
+ const label=kind==='Shipment PDF'?'PDF':kind?'Excel':'PDF and Excel';
+ const message=byId('history-message');
+ if(clearing||!confirm('Permanently clear all '+label+' upload history in this browser, including entries hidden by search? Your files and current review will stay intact. This cannot be undone.'))return;
+ clearing=true;
+ showHistory();
+ message.textContent='Clearing history…';
+ try{
+  const db=await openDatabase();
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('uploads','readwrite');
+   tx.oncomplete=resolve;
+   tx.onabort=()=>reject(tx.error);
+   const store=tx.objectStore('uploads');
+   if(!kind){store.clear();return}
+   store.openCursor().onsuccess=event=>{
+    const cursor=event.target.result;
+    if(!cursor)return;
+    if(cursor.value.type===kind)cursor.delete();
+    cursor.continue();
+   };
+  });
+  message.textContent=label+' history cleared. Files in the current review still trigger duplicate warnings.';
+ }catch{
+  message.textContent='Cleared temporary history only. Could not clear saved history in this browser. Try again.';
+ }finally{
+  for(let i=fallback.length-1;i>=0;i--)if(!kind||fallback[i].type===kind)fallback.splice(i,1);
+  page=0;
+  byId('history-search').value='';
+  clearing=false;
+  await loadHistory();
+ }
+};
 byId('history-search').oninput=()=>{page=0;showHistory()};
 byId('history-prev').onclick=()=>{page--;showHistory()};
 byId('history-next').onclick=()=>{page++;showHistory()};

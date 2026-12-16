@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self' data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Custom invoice · Document workspace</title><link rel="stylesheet" href="style.css?v=folder1"></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self' data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Custom invoice · Document workspace</title><link rel="stylesheet" href="style.css?v=reset1"></head><body>
 <header><b class="brand"><span class="logo">▤</span> Custom invoice</b><span>Document workspace</span></header>
 <div id="history-warning" role="alert"></div>
 <main id="workspace"><div class="intro"><div><small>SHIPMENT OPERATIONS</small><h1>Custom invoice</h1><p>PDFs and Excel files are processed in this browser. Your documents stay on this device.</p></div><button id="export" disabled>Export findings summary</button></div>
@@ -16,10 +16,11 @@
 <div class="cards"><div>Customs invoices<strong id="pairs">0</strong></div><div>Delivery numbers<strong id="exact">0</strong></div><div>Needs review<strong id="review">0</strong></div></div>
 <nav aria-label="Report views"><button class="active" data-tab="findings">Findings</button><button data-tab="records">Extracted rows</button><button data-tab="pages">Source pages</button><button data-tab="history">History</button></nav><section id="history-view" hidden>
 
- <p>Uploads from this browser profile only. Clearing site data removes this history.</p>
- <div class="status"><select id="history-kind" aria-label="File type"><option value="">All files</option><option>Shipment PDF</option><option>OGL Excel</option></select><input type="search" id="history-search" placeholder="Search filenames" aria-label="Search filenames"></div>
+ <p>Choose a file type to clear its history in this browser, or select All files to reset both PDF and Excel history.</p>
+ <div class="status"><select id="history-kind" aria-label="File type"><option value="">All files</option><option>Shipment PDF</option><option>OGL Excel</option></select><input type="search" id="history-search" placeholder="Search filenames" aria-label="Search filenames"><fieldset id="history-actions"><button id="clear-history" disabled>Clear history</button></fieldset></div>
+ <div id="history-message" role="status"></div>
  <div class="scroll"><table><thead><tr><th>Filename</th><th>Type</th><th>Processed</th><th>Pages</th><th>Result</th></tr></thead><tbody id="history-rows"></tbody></table></div>
  <div class="status"><span id="history-count" role="status"></span><div><button id="history-prev">Previous</button> <button id="history-next">Next</button></div></div>
 </section>
 
-<section id="panel"></section></main><script src="lib/tesseract.min.js"></script><script src="lib/jszip.min.js"></script><script type="module" src="app.mjs?v=source2"></script></body></html>
+<section id="panel"></section></main><script src="lib/tesseract.min.js"></script><script src="lib/jszip.min.js"></script><script type="module" src="app.mjs?v=reset1"></script></body></html>
