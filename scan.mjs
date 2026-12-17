@@ -1,6 +1,6 @@
 import {orderFields,itemLines} from './links.mjs';
 import * as pdfjs from './lib/pdf.min.mjs';
-import {readInvoice} from './invoice.mjs';
+import {readInvoice} from './invoice.mjs?v=totals1';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.min.mjs',import.meta.url).href;
 const asset=f=>new URL('./lib/'+f,import.meta.url).href;
 export async function scanner(){const worker=await Tesseract.createWorker('eng',1,{workerPath:asset('worker.min.js'),corePath:asset('tesseract-core-lstm.wasm.js'),langPath:asset('')});await worker.setParameters({tessedit_pageseg_mode:'11'});return worker}

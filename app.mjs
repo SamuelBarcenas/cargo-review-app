@@ -1,6 +1,6 @@
 import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=reset1';
 import {deliveryGroups,matchDelivery,itemReport,unmatchedRecords} from './links.mjs?v=source2';
-import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=source2';
+import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=totals1';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs?v=english-flags1';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
@@ -73,7 +73,7 @@ $('ogl-download').onclick=async()=>{
   for(const [key,result] of results){
    links.set(key,result.number);
   }
-  const blob=await buildOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,results);
+  const blob=await buildOgl(ogl,match,links,unmatchedRecords(rows,pages,links,match.matches,addresses),addresses,results,{files:activePdfs,pages,rows});
   if(started!==revision){
    oglMessage='The review changed. Select Download matched OGL to generate the updated file.';
    return;
@@ -218,7 +218,7 @@ async function ingest(files){
  overall.hidden=files.length===1;
  box.hidden=false;bar.hidden=false;bar.style.display='block';bar.removeAttribute('value');count.textContent='Preparing PDF analysis…';$('status').textContent='Starting OCR…';
  try{
-  const [{scan,scanner}]=await Promise.all([import('./scan.mjs?v=english-flags1'),loadHistory()]);
+  const [{scan,scanner}]=await Promise.all([import('./scan.mjs?v=totals1'),loadHistory()]);
   for(const [index,file] of files.entries()){
    $('batch-progress').value=index;
    const label='File '+(index+1)+' of '+files.length+' · '+file.name;

@@ -26,7 +26,26 @@ export async function readInvoice(words,canvas,worker){
    address=block.text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).join('\n');
    confidence=block.confidence;
   }
-  return {number,address,confidence};
+  // The final NET amount repeats on continuation pages, alongside the item values.
+  const amountLabel=region(.22,.72,.43,.90).find(w=>/^amount[:.]?$/i.test(w.t)&&
+   words.some(n=>/^net[.]?$/i.test(n.t)&&n.x<w.x&&Math.abs(n.y-w.y)<.009));
+  const currency=region(.72,.98,.39,.54).find(w=>/^[A-Z]{3}$/.test(w.t)&&
+   words.some(v=>/^value$/i.test(v.t)&&Math.abs(v.y-w.y)<.009))?.t||'';
+  const parse=text=>{
+   const token=text.replace(/\s/g,'');
+   if(!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}$/.test(token)&&
+      !/^-?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}$/.test(token))return null;
+   const cents=Number(token.replace(/[.,]/g,''));
+   return Number.isSafeInteger(cents)?cents:null;
+  };
+  let cents=null;
+  if(amountLabel){
+   const y=amountLabel.y;
+   const value=region(.70,.98,y-.011,y+.011).sort((a,b)=>a.x-b.x).map(w=>w.t).join('');
+   cents=parse(value);
+   if(cents===null)cents=parse((await read(.72,.94,y-.013,y+.012,'7','0123456789.,-')).text);
+  }
+  return {number,address,confidence,cents,currency};
  }finally{await worker.setParameters({tessedit_pageseg_mode:'11',tessedit_char_whitelist:''})}
 }
 

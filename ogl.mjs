@@ -1,3 +1,4 @@
+import {addTotals} from './totals.mjs?v=totals1';
 const rowPattern=/<row\b[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g;
 const deliveryCell=/<c\b(?=[^>]*\br="I\d+")([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/;
 function xml(text){return new DOMParser().parseFromString(text,'application/xml')}
@@ -140,7 +141,9 @@ function textCell(address,text){
  const safe=text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
  return '<c r="'+address+'" t="inlineStr"><is><t>'+safe+'</t></is></c>';
 }
-export async function buildOgl(book,{matches},links,unmatched,addresses,results){
+export async function buildOgl(book,{matches},links,unmatched,addresses,results,review){
+ const amounts=new Map();
+ const inputs=['C','K','O'].map(col=>new RegExp(deliveryCell.source.replace('I',col)));
  const zip=await JSZip.loadAsync(book.bytes);
  for(const record of unmatched){
   const result=results.get(record[2]);
@@ -166,6 +169,11 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,results)
    });
   }
   const index=row.match(/\br="(\d+)"/)[1];
+  if(!header){
+   if(!amounts.has(key))amounts.set(key,[]);
+   const [item,qty,price]=inputs.map(pattern=>readKey(row,book.strings,pattern));
+   amounts.get(key).push({index,item,qty,price});
+  }
   const {number:invoice,display:number,conflict,agrees,provisional,address,reason:original}=results.get(key)||{};
   let reason=original;
   if(conflict){
@@ -185,6 +193,7 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,results)
   start+columnName(Math.max(columnNumber(col),book.end))+finish);
  zip.file(book.entry,result);
  await addUnmatchedSheet(zip,unmatched,book.strings,book.counts,links);
+ if(review?.files.length)await addTotals(zip,review,amounts,results,book.strings,book.entry);
  return zip.generateAsync({
   type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   compression:'DEFLATE',compressionOptions:{level:1}
