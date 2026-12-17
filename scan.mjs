@@ -4,14 +4,15 @@ import {readInvoice} from './invoice.mjs?v=totals1';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./lib/pdf.worker.min.mjs',import.meta.url).href;
 const asset=f=>new URL('./lib/'+f,import.meta.url).href;
 export async function scanner(){const worker=await Tesseract.createWorker('eng',1,{workerPath:asset('worker.min.js'),corePath:asset('tesseract-core-lstm.wasm.js'),langPath:asset('')});await worker.setParameters({tessedit_pageseg_mode:'11'});return worker}
-async function renderPage(doc,index){
+// OCR must not wait for animation frames, which pause in hidden tabs.
+async function renderPage(doc,index,intent='print'){
  const page=await doc.getPage(index);
  const viewport=page.getViewport({scale:2.6});
  const canvas=document.createElement('canvas');
  canvas.width=viewport.width;
  canvas.height=viewport.height;
  try{
-  await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+  await page.render({canvasContext:canvas.getContext('2d'),viewport,intent}).promise;
   return canvas;
  }finally{page.cleanup()}
 }
@@ -21,7 +22,7 @@ async function openPdf(file){
 async function preview(file,index){
  const doc=await openPdf(file);
  try{
-  const canvas=await renderPage(doc,index);
+  const canvas=await renderPage(doc,index,'display');
   return canvas.toDataURL('image/jpeg',.8);
  }finally{await doc.destroy()}
 }

@@ -218,7 +218,7 @@ async function ingest(files){
  overall.hidden=files.length===1;
  box.hidden=false;bar.hidden=false;bar.style.display='block';bar.removeAttribute('value');count.textContent='Preparing PDF analysis…';$('status').textContent='Starting OCR…';
  try{
-  const [{scan,scanner}]=await Promise.all([import('./scan.mjs?v=totals1'),loadHistory()]);
+  const [{scan,scanner}]=await Promise.all([import('./scan.mjs?v=background1'),loadHistory()]);
   for(const [index,file] of files.entries()){
    $('batch-progress').value=index;
    const label='File '+(index+1)+' of '+files.length+' · '+file.name;
