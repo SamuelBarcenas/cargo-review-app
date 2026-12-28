@@ -1,4 +1,4 @@
-import {addTotals} from './totals.mjs?v=totals1';
+import {addTotals} from './totals.mjs?v=lineamount1';
 const rowPattern=/<row\b[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g;
 const deliveryCell=/<c\b(?=[^>]*\br="I\d+")([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/;
 function xml(text){return new DOMParser().parseFromString(text,'application/xml')}
@@ -11,7 +11,9 @@ function readKey(row,strings,pattern=deliveryCell){
  if(/\bt="inlineStr"/.test(attributes))return xml('<cell>'+body+'</cell>').documentElement.textContent.trim();
  return value.trim().replace(/^(\d+)\.0+$/, '$1');
 }
-const fields=['C','F','U','V'].map(column=>new RegExp(deliveryCell.source.replace('I',column)));
+const columnPattern=column=>new RegExp(deliveryCell.source.replace('I',column));
+const amountCell=columnPattern('M');
+function header(value){return value.trim().toLowerCase().replace(/\s+/g,' ').replace(/\.$/,'')}
 const outputHeaders=['Invoice No.','Delivery number','Consignee (Name and Postal Address)','Invoice match or review reason','Invoice match'];
 const cells=/<c\b[^>]*?\br="([A-Z]+)\d+"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g;
 function columnNumber(label){
@@ -90,14 +92,20 @@ export async function openOgl(file){
  for(const entry of zip.file(/^xl\/worksheets\/[^/]+\.xml$/)){
   const sheet=await entry.async('string');
   const first=sheet.match(/<row\b[^>]*>[\s\S]*?<\/row>/)?.[0];
-  if(!first||readKey(first,strings).toLowerCase()!=='dely no')continue;
+  if(!first||header(readKey(first,strings))!=='dely no')continue;
   const {columns,end}=outputColumns(sheet,first,strings);
   const previous=new Map();
   const invoiceCell=new RegExp(deliveryCell.source.replace('I',columns[0]));
   const reasonCell=new RegExp(deliveryCell.source.replace('I',columns[3]));
   const counts=new Map(),details=new Map();
-  const headers=fields.map(pattern=>readKey(first,strings,pattern).toLowerCase());
-  const expected=['item number','co no','ctr','customs stat no'];
+  const hasLineAmount=header(readKey(first,strings,amountCell))==='line amount';
+  const layout=header(readKey(first,strings,columnPattern('G')))==='item number'||hasLineAmount
+   ?[['G','item number'],['D','order no'],['N','ctr'],['O','customs stat no']]
+   :[['C','item number'],['F','co no'],['U','ctr'],['V','customs stat no']];
+  const fields=layout.map(([col,title])=>{
+   const pattern=columnPattern(col);
+   return header(readKey(first,strings,pattern))===title?pattern:null;
+  });
   for(const [row] of sheet.matchAll(rowPattern)){
    const key=readKey(row,strings);
    if(/^\d+$/.test(key)&&!/^0+$/.test(key)){
@@ -116,12 +124,12 @@ export async function openOgl(file){
      for(const number of prior.split(/\s+\/\s+/))previous.get(key).add(number);
     }
     counts.set(key,(counts.get(key)||0)+1);
-    const [id,order,origin,code]=fields.map((pattern,i)=>headers[i]===expected[i]?readKey(row,strings,pattern):'');
+    const [id,order,origin,code]=fields.map(pattern=>pattern?readKey(row,strings,pattern):'');
     if(!details.has(key))details.set(key,[]);
     details.get(key).push({id,order:order.replace(/^0+(?=\d)/,''),origin,code});
    }
   }
-  return {file,bytes,entry:entry.name,sheet,strings,counts,details,columns,end,previous};
+  return {file,bytes,entry:entry.name,sheet,strings,counts,details,columns,end,previous,hasLineAmount,itemCell:fields[0]};
  }
  throw Error('Column I of the first data row must be headed Dely no. Choose the OGL .xlsx export.');
 }
@@ -143,7 +151,6 @@ function textCell(address,text){
 }
 export async function buildOgl(book,{matches},links,unmatched,addresses,results,review){
  const amounts=new Map();
- const inputs=['C','K','O'].map(col=>new RegExp(deliveryCell.source.replace('I',col)));
  const zip=await JSZip.loadAsync(book.bytes);
  for(const record of unmatched){
   const result=results.get(record[2]);
@@ -171,8 +178,9 @@ export async function buildOgl(book,{matches},links,unmatched,addresses,results,
   const index=row.match(/\br="(\d+)"/)[1];
   if(!header){
    if(!amounts.has(key))amounts.set(key,[]);
-   const [item,qty,price]=inputs.map(pattern=>readKey(row,book.strings,pattern));
-   amounts.get(key).push({index,item,qty,price});
+   const item=book.itemCell?readKey(row,book.strings,book.itemCell):'';
+   const amount=book.hasLineAmount?readKey(row,book.strings,amountCell):'';
+   amounts.get(key).push({index,item,amount});
   }
   const {number:invoice,display:number,conflict,agrees,provisional,address,reason:original}=results.get(key)||{};
   let reason=original;

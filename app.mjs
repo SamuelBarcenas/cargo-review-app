@@ -1,6 +1,6 @@
 import {checkUpload,recordUpload,loadHistory} from './history.mjs?v=reset1';
 import {deliveryGroups,matchDelivery,itemReport,unmatchedRecords} from './links.mjs?v=source2';
-import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=totals1';
+import {openOgl,matchOgl,buildOgl} from './ogl.mjs?v=lineamount1';
 import {evaluate} from './checks.mjs';
 import {download} from './export.mjs?v=english-flags1';
 import {invoiceHeaders,invoiceSheet} from './invoice.mjs';
@@ -131,7 +131,7 @@ function table(headers){const t=el('table'),tr=t.createTHead().insertRow();heade
 function button(label,fn){const b=el('button',label);b.onclick=fn;return b}
 function render(){
  const match=ogl?matchOgl(ogl,rows):null;
- $('ogl-status').textContent=oglMessage||(ogl?match.matches.size+' of '+match.total+' delivery numbers found in OGL column I · '+match.matchedRows+' OGL rows matched.':'');
+ $('ogl-status').textContent=oglMessage||(ogl?match.matches.size+' of '+match.total+' delivery numbers found in OGL column I · '+match.matchedRows+' OGL rows matched.'+(ogl.hasLineAmount?'':' Totals unavailable. Column M must be headed Line Amount. Delivery matching is still available.'):'');
  $('ogl-file').disabled=oglBusy;
  const hasRecords=rows.length||pages.some(p=>p.invoice);
  $('ogl-download').disabled=busy||oglBusy||!ogl||!hasRecords;

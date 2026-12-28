@@ -14,7 +14,7 @@ function worksheet(group,amounts,results,owners,styles){
  const {file,pages,deliveries}=group;
  const invoices=new Map(),currencies=new Set(),warnings=new Set();
  const lines=[],items=[],missing=[];
- let net=0,extended=0,valid=0,unconfirmed=0;
+ let net=0,lineSum=0,valid=0,unconfirmed=0;
  if(file.status!=='Completed')warnings.add('Incomplete PDF scan');
  for(const p of pages){
   const inv=p.invoice;
@@ -43,18 +43,17 @@ function worksheet(group,amounts,results,owners,styles){
  for(const [id,sources] of deliveries){
   const found=amounts.get(id);
   const result=results.get(id);
-  if(!found){missing.push(id);items.push([id,null,null,null,null,null,'Missing from OGL',sources.join(' / ')]);continue}
+  if(!found){missing.push(id);items.push([id,null,null,null,'Missing from OGL',sources.join(' / ')]);continue}
   if(!result?.agrees)unconfirmed++;
   const shared=owners.get(id)>1;
   if(shared)warnings.add('Delivery '+id+' also occurs in another PDF');
-  for(const {item,index,qty,price} of found){
-   const q=number(qty),p=number(price);
-   const issue=q===null||p===null;
-   if(issue)warnings.add('Check missing or invalid K / O values');
-   else{extended+=q*p;valid++}
-   const r=lines.length+10+items.length;
-   const status=[issue?'Check K / O':'',shared?'Shared delivery':'',result?.agrees?'':'Invoice unconfirmed'].filter(Boolean).join(' · ');
-   items.push([id,Number(index),item,q,p,issue?null:formula('D'+r+'*E'+r,Number((q*p).toPrecision(15))),status||'Included',sources.join(' / ')]);
+  for(const {item,index,amount} of found){
+   const value=number(amount);
+   const issue=value===null;
+   if(issue)warnings.add('Check missing or invalid Line Amount in column M');
+   else{lineSum+=value;valid++}
+   const status=[issue?'Check column M':'',shared?'Shared delivery':'',result?.agrees?'':'Invoice unconfirmed'].filter(Boolean).join(' · ');
+   items.push([id,Number(index),item,value,status||'Included',sources.join(' / ')]);
   }
  }
  if(missing.length)warnings.add(missing.length+(missing.length===1?' delivery number':' delivery numbers')+' missing from OGL');
@@ -62,22 +61,22 @@ function worksheet(group,amounts,results,owners,styles){
  if(unconfirmed)warnings.add(unconfirmed+(unconfirmed===1?' delivery':' deliveries')+' with unconfirmed invoices included');
  const netValid=lines.length&&lines.every(r=>r[1]!==null)&&currencies.size<=1;
  const first=lines.length+10,last=first+items.length-1;
- const rounded=Math.sign(extended)*Math.round(Number((Math.abs(extended)*100).toPrecision(15)));
+ const rounded=Math.sign(lineSum)*Math.round(Number((Math.abs(lineSum)*100).toPrecision(15)));
  const ogl=rounded/100;
  const diff=(net-rounded)/100;
  const status=incomplete?'Incomplete':unconfirmed?'Review':diff===0?'Equal':'Difference';
  const rows=[
   [marker,file.name],
   ['Currency',[...currencies].join(' / ')||'Check invoice','OGL values assumed to use the same currency.'],
-  ['Customs net total','OGL total (K × O)','Customs less OGL','Status','Invoices','Deliveries','OGL items'],
+  ['Customs net total','OGL total (M)','Customs less OGL','Status','Invoices','Deliveries','OGL items'],
   [netValid?formula('ROUND(SUM(B8:B'+(7+lines.length)+'),2)',net/100):null,
-   valid?formula('ROUND(SUM(F'+first+':F'+last+'),2)',ogl):null,
+   valid?formula('ROUND(SUM(D'+first+':D'+last+'),2)',ogl):null,
    !incomplete&&valid?formula('ROUND(A4-B4,2)',diff):null,status,lines.length,deliveries.size,valid],
   ['Review notes',[...warnings].join(' | ')||'All delivery numbers found.'],
-  ['Calculation','Each OGL row counts once per PDF. Missing or invalid values are excluded.'],
+  ['Calculation','Sum column M once per matched row in column I. Missing or invalid values are excluded.'],
   ['Invoice No.','NET amount','Check','Invoice source pages'],
   ...lines,[],
-  ['Delivery number','OGL row','Item number','Quantity (K)','Net price (O)','Line value','Review','Delivery source pages'],
+  ['Delivery number','OGL row','Item number','Line Amount (M)','Review','Delivery source pages'],
   ...items
  ];
  const headings=new Set([1,3,7,first-1]);
@@ -86,14 +85,14 @@ function worksheet(group,amounts,results,owners,styles){
   return '<row r="'+r+'">'+row.map((value,j)=>{
    if(value==null)return '';
    const ref=String.fromCharCode(65+j)+r;
-   const style=headings.has(r)?styles.heading:(r===4&&j<3||r>=8&&r<first-1&&j===1||r>=first&&j===5)?styles.money:null;
+   const style=headings.has(r)?styles.heading:(r===4&&j<3||r>=8&&r<first-1&&j===1||r>=first&&j===3)?styles.money:null;
    const cell='<c r="'+ref+'"'+(style?' s="'+style+'"':'');
    if(typeof value==='object')return cell+'><f>'+value.f+'</f><v>'+value.v+'</v></c>';
    if(typeof value==='number')return cell+'><v>'+value+'</v></c>';
    return cell+' t="inlineStr"><is><t>'+escape(value.slice(0,32767))+'</t></is></c>';
   }).join('')+'</row>';
  }).join('');
- const cols=[29,22,29,23,20,22,38,58].map((width,j)=>'<col min="'+(j+1)+'" max="'+(j+1)+'" width="'+width+'" customWidth="1"/>').join('');
+ const cols=[29,22,29,23,38,58,22].map((width,j)=>'<col min="'+(j+1)+'" max="'+(j+1)+'" width="'+width+'" customWidth="1"/>').join('');
  return '<worksheet xmlns="'+main+'"><sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+cols+'</cols><sheetData>'+body+'</sheetData></worksheet>';
 }
 function append(parent,name,attrs){
